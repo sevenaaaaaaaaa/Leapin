@@ -756,14 +756,12 @@ struct PageHeaderBar: View {
 
     private var section: AppModel.Section { app.section ?? .dashboard }
 
-    /// 页头：动词名（点它回星图）+ 当前页的 tab + 全局主开关，一条底线。字全是墨上的白。
-    ///
-    /// 没有侧栏之后，页头的动词名就是「回到这台 Mac」的那扇门：点一下，回到星图。
-    /// tab 住在页头里而不是页头下面：四个动词页于是从同一行开始画内容，
-    /// tab 也不可能再和筛选 chip 混成一种东西。
+    /// 页头没有标题：视觉优先，传统的页面名痕迹全部去掉。
+    /// 左上只剩品牌标记——它就是回程的门（点它回星域）；右侧是 ⌘K 与接管开关。
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            titleBlock
+        HStack(alignment: .center, spacing: 0) {
+            homeMark
+                .padding(.leading, compact ? 34 : 44)
             if let tabs = app.headerTabs {
                 LPTabBar(items: tabs.items,
                          selected: tabs.selected,
@@ -777,8 +775,23 @@ struct PageHeaderBar: View {
             }
         }
         .padding(.horizontal, LPSpace.inset)
-        .padding(.top, LPShell.headerTop)
-        .frame(height: LPShell.headerHeight, alignment: .top)
+        .frame(height: LPShell.headerHeight, alignment: .center)
+    }
+
+    /// 品牌标记（与 App 图标同一个母题：一条路、一个朱红点）。不在星域时可以点回去。
+    private var homeMark: some View {
+        Button {
+            guard section != .dashboard else { return }
+            app.go(to: .dashboard)
+        } label: {
+            LPMark(size: 24)
+                .opacity(section == .dashboard ? 1 : 0.75)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(section == .dashboard)
+        .help(section == .dashboard ? "" : "回到星域")
+        .accessibilityLabel(section == .dashboard ? "Leapin" : "回到星域")
     }
 
     /// 命令面板的入口。侧栏退役后它住进页头：⌘K 依然是主路，这枚 chip 是给人看见的门。
@@ -804,43 +817,8 @@ struct PageHeaderBar: View {
 
     /// 文字框底边到页头底边的距离：下划线靠它落在页头与天空的交界上。
     private static var underlineDrop: CGFloat {
-        LPShell.headerHeight - 1 - LPShell.headerTop - LPShell.titleLine
+        LPShell.headerHeight - 1 - LPShell.titleLine / 2
     }
-
-    /// 动词名就是回程的门：点它回到这台 Mac 的星图。已经在星图上时只是名字，不可点。
-    private var titleBlock: some View {
-        Button {
-            guard section != .dashboard else { return }
-            app.go(to: .dashboard)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(section.headerTitle)
-                    .font(LPType.title)
-                    .tracking(-0.3)
-                    .foregroundStyle(titleHovering && section != .dashboard ? LP.accent : LP.text)
-                    .lineLimit(1)
-                    .fixedSize()
-                Text(section == .dashboard ? section.headerSubtitle : "回到这台 Mac · 星图")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LP.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            // 四个动词名二到四个字不等；给标题块一个共同的最小宽，tab 的起点才在每页都对齐。
-            .frame(minWidth: compact ? 0 : 96, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(section == .dashboard)
-        .onHover { hovering in
-            guard section != .dashboard else { return }
-            titleHovering = hovering
-        }
-        .help(section == .dashboard ? "" : "回到这台 Mac 的星图")
-        .accessibilityLabel(section == .dashboard ? section.headerTitle : "回到这台 Mac 的星图")
-    }
-
-    @State private var titleHovering = false
 
     /// 全局唯一的主开关：系统流量有没有交给 Leapin。
     ///

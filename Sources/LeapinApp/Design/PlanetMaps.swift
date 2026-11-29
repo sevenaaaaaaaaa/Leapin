@@ -72,6 +72,13 @@ struct LPPurifyMap: View {
         let clock = now.timeIntervalSinceReferenceDate
         let ink = LP.text
 
+        // 星云两层，星球内部和星域是同一个空间。
+        for (center, radius, alpha) in [(CGPoint(x: g.size.width * 0.3, y: g.size.height * 0.3), 220.0, 0.05),
+                                        (CGPoint(x: g.size.width * 0.74, y: g.size.height * 0.6), 240.0, 0.04)] {
+            context.fill(circle(center, radius), with: .radialGradient(
+                Gradient(colors: [LP.mint.opacity(alpha + 0.02), .clear]), center: center, startRadius: 0, endRadius: radius))
+        }
+
         // 星尘一层，安静。
         for index in 0..<70 {
             let seed = Double(index)
@@ -376,22 +383,35 @@ struct LPFuseMap: View {
                     context.stroke(circle(g.center, g.radius * factor), with: .color(ink.opacity(0.12)),
                                    style: StrokeStyle(lineWidth: 1.2, dash: [1, 6]))
                 }
+                // 融合核：琥珀色的反应堆——两层弧反向旋转 + 呼吸光。
                 let breath: CGFloat = reduceMotion ? 16 : 16 + 3 * sin(clock * 2.2)
                 context.fill(circle(g.center, breath), with: .radialGradient(
                     Gradient(colors: [LP.amber.opacity(0.30), .clear]), center: g.center, startRadius: 0, endRadius: breath))
+                if !reduceMotion {
+                    let spin = clock * 0.5
+                    for (ring, width, speed) in [(10.5, 1.6, 1.0), (14.5, 1.0, -1.0)] {
+                        var rotor = Path()
+                        rotor.addArc(center: g.center, radius: ring,
+                                     startAngle: .degrees(spin * speed * 60), endAngle: .degrees(spin * speed * 60 + 290),
+                                     clockwise: speed < 0)
+                        context.stroke(rotor, with: .color(LP.amber.opacity(0.8)), lineWidth: width)
+                    }
+                }
                 context.fill(circle(g.center, 6), with: .color(ink.opacity(0.9)))
-                // 通路：恒星 + 连线。亮的是已融合的。
+                // 通路：绕核的小星球 + 向外弯的弧线航线。亮的是已融合的。
                 for lane in lanes {
                     let point = g.point(lane.angle)
+                    let mid = LPMapMath.lerp(g.center, point, 0.5)
+                    let control = CGPoint(x: g.center.x + (mid.x - g.center.x) * 1.6,
+                                          y: g.center.y + (mid.y - g.center.y) * 1.6)
                     var link = Path()
                     link.move(to: g.center)
-                    link.addLine(to: point)
+                    link.addQuadCurve(to: point, control: control)
                     context.stroke(link, with: .color(lane.lit ? lane.color.opacity(0.55) : ink.opacity(0.18)),
                                    style: StrokeStyle(lineWidth: lane.lit ? 1.6 : 1.1, lineCap: .round))
-                    context.fill(circle(point, lane.lit ? 5.5 : 4), with: .color(lane.lit ? lane.color : ink.opacity(0.5)))
                     if lane.lit, !reduceMotion {
                         let twinkle = 0.5 + 0.5 * sin(clock * 1.8 + lane.angle)
-                        context.fill(circle(point, 9 + 2 * twinkle), with: .color(lane.color.opacity(0.20)))
+                        context.fill(circle(point, 20 + 3 * twinkle), with: .color(lane.color.opacity(0.16)))
                     }
                 }
             }
@@ -417,24 +437,39 @@ struct LPFuseMap: View {
         ForEach(lanes) { lane in
             let point = g.point(lane.angle)
             Button { app.go(to: lane.section) } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: lane.icon)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(lane.lit ? lane.color : LP.textSecondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(lane.title)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(LP.text)
-                        Text(lane.subtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(lane.lit ? lane.color : LP.textTertiary)
-                            .lineLimit(1)
+                VStack(spacing: 6) {
+                    ZStack {
+                        // 小行星：球体质感 + 大气辉光；已融合的带一圈星环。
+                        Circle()
+                            .fill(RadialGradient(
+                                gradient: Gradient(colors: [lane.color.opacity(lane.lit ? 0.34 : 0.14),
+                                                            lane.color.opacity(0.05), .clear]),
+                                center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: 46))
+                            .frame(width: 56, height: 56)
+                        if lane.lit {
+                            Ellipse()
+                                .strokeBorder(lane.color.opacity(0.55), lineWidth: 1.4)
+                                .frame(width: 78, height: 28)
+                                .rotationEffect(.degrees(-12))
+                        }
+                        Circle()
+                            .strokeBorder(lane.lit ? lane.color.opacity(0.75) : LP.text.opacity(0.30), lineWidth: 1.3)
+                            .frame(width: 40, height: 40)
+                        Image(systemName: lane.icon)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(lane.lit ? lane.color : LP.textSecondary)
                     }
+                    .frame(width: 56, height: 56)
+                    Text(lane.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(LP.text)
+                        .lineLimit(1)
+                    Text(lane.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(lane.lit ? lane.color : LP.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(LP.paper.opacity(0.92)))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(lane.lit ? lane.color.opacity(0.5) : LP.line, lineWidth: 1))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

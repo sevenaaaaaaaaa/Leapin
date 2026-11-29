@@ -488,7 +488,15 @@ struct LPNetworkMap: View {
                          with: .color(ink.opacity((far ? 0.03 : 0.05) + 0.06 * twinkle)))
         }
 
-        // 轨道：一整圈透视椭圆；上半圈点线是「世界」。入场时从正上方往两边画开。
+        // 深空的底：两团极淡的星云，星球内部和星域是同一个空间。
+        for (center, radius, alpha) in [(CGPoint(x: g.size.width * 0.26, y: g.size.height * 0.26), 240.0, 0.05),
+                                        (CGPoint(x: g.size.width * 0.78, y: g.size.height * 0.62), 260.0, 0.04)] {
+            context.fill(circle(center, radius), with: .radialGradient(
+                Gradient(colors: [LP.text.opacity(alpha), .clear]), center: center, startRadius: 0, endRadius: radius))
+        }
+
+        // 轨道：一圈柔光带 + 点线。接通时整圈随冲击波微微亮起。
+        context.stroke(g.ellipse(g.radius), with: .color(ink.opacity(0.06)), lineWidth: 14)
         context.stroke(g.ellipse(g.radius), with: .color(ink.opacity(0.10)), lineWidth: 1.2)
         var arc = Path()
         let span = (LPWorldLayout.arcEnd - LPWorldLayout.arcStart) * enter
@@ -502,21 +510,27 @@ struct LPNetworkMap: View {
         // 地区名：写在轨道的内侧、各自那一簇点的下方。轨道外侧整条带留给出口的大字。
         // 星所在的那个地区不写——它的名字并进了大字的第二行。
         for region in LPRegion.allCases where region != .other && region != star?.region {
-            text(context, region.title, at: g.point(region.angle, 0.82), size: 11 * g.depth(region.angle),
-                 weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.2)
+            text(context, region.title, at: g.point(region.angle, 0.82), size: 12 * g.depth(region.angle),
+                 weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.6)
         }
         if nodes.contains(where: { $0.region == .other }) {
             text(context, LPRegion.other.title,
                  at: CGPoint(x: g.otherCenterX, y: g.point(90, g.otherRing).y - (g.otherRing < LPRegion.other.ring ? 28 : 22)),
-                 size: 11, weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.2)
+                 size: 12, weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.6)
         }
 
-        // 判据环：透视椭圆的虚线环 + 两道闸。接通那一刻虚线高速转起来再稳住。
-        context.stroke(g.ellipse(g.shell), with: .color(ink.opacity(0.38)),
+        // 判据环：透视椭圆的玻璃环 + 两道闸。接通那一刻虚线高速转起来再稳住。
+        context.stroke(g.ellipse(g.shell), with: .color(running ? LP.accent.opacity(0.10) : ink.opacity(0.06)), lineWidth: 9)
+        context.stroke(g.ellipse(g.shell), with: .color(ink.opacity(0.40)),
                        style: StrokeStyle(lineWidth: 1.2, dash: [3, 5],
                                           dashPhase: reduceMotion ? 0 : -CGFloat(min(2, igniteP) * 90)))
         for angle in [90.0, 270.0] {
             let half = 7 * min(1.25, 0.3 + 0.95 * Double(max(0, igniteP)))
+            let gate = g.point(angle, (g.shell) / g.radius)
+            if running {
+                context.fill(circle(gate, 11), with: .radialGradient(
+                    Gradient(colors: [LP.accent.opacity(0.30), .clear]), center: gate, startRadius: 0, endRadius: 11))
+            }
             var tick = Path()
             tick.move(to: g.point(angle, (g.shell - half) / g.radius))
             tick.addLine(to: g.point(angle, (g.shell + half) / g.radius))
@@ -1274,7 +1288,7 @@ struct LPNetworkMap: View {
         return Button { depart(.profiles, from: star, in: g.size) } label: {
             VStack(spacing: 1) {
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .tracking(-0.2)
                     .foregroundStyle(running && (node != nil || exitIsDirect) ? LP.text : LP.textSecondary)
                     .lineLimit(1)
@@ -1405,7 +1419,7 @@ struct LPNetworkMap: View {
     @ViewBuilder private func places(_ g: LPMapGeometry) -> some View {
         let company = g.point(.company)
         companyWall(company)
-        LPObservedPlace(model: app.company, place: .company,
+        LPObservedPlace(model: app.company, place: .company, tint: LP.amber,
                         active: { $0.active != nil },
                         status: { $0.active.map { "已启用 · \($0.name)" } ?? "未配置" }) {
             depart(.company, from: company, in: g.size)
@@ -1415,7 +1429,7 @@ struct LPNetworkMap: View {
         .position(x: company.x, y: company.y + 19)
 
         let home = g.point(.home)
-        LPObservedPlace(model: app.home, place: .home,
+        LPObservedPlace(model: app.home, place: .home, tint: LP.mint,
                         active: { $0.saved != nil },
                         status: { $0.saved.map { "已绑定 · \($0.peerName)" } ?? "未绑定" }) {
             depart(.home, from: home, in: g.size)
@@ -1426,7 +1440,7 @@ struct LPNetworkMap: View {
 
         let lan = g.point(.lan)
         lanOrbit(lan)
-        LPPlaceButton(place: .lan, status: lanStatus, active: !lanDevices.isEmpty) {
+        LPPlaceButton(place: .lan, tint: LP.text, status: lanStatus, active: !lanDevices.isEmpty) {
             depart(.nas, from: lan, in: g.size)
         }
         .frame(width: 120)
@@ -1438,7 +1452,7 @@ struct LPNetworkMap: View {
         }
 
         let marks = g.point(.bookmarks)
-        LPPlaceButton(place: .bookmarks, status: bookmarks.items.isEmpty ? "还没有" : "\(bookmarks.items.count) 个",
+        LPPlaceButton(place: .bookmarks, tint: LP.accent, status: bookmarks.items.isEmpty ? "还没有" : "\(bookmarks.items.count) 个",
                       active: !bookmarks.items.isEmpty) {
             app.showBookmarks = true
         }
@@ -1447,7 +1461,7 @@ struct LPNetworkMap: View {
         .position(x: marks.x, y: marks.y + 19)
 
         let tools = g.point(.tools)
-        LPPlaceButton(place: .tools, status: toolsOpen ? "选一件" : "\(toolItems(g).count) 件", active: false) {
+        LPPlaceButton(place: .tools, tint: LP.text, status: toolsOpen ? "选一件" : "\(toolItems(g).count) 件", active: false) {
             toggleTools()
         }
         .frame(width: 120)
@@ -1582,17 +1596,9 @@ struct LPNetworkMap: View {
                     }
                 }
             }
-            // 切场景时，实心墨底从一段滑到另一段：模式不是换了张脸，是滑过去的。
+            // 不加表单感的底框：模式选择就浮在空间里。
+            // 切场景时，实心墨底从一段滑到另一段。
             .lpAnimation(LPMotion.spring, value: activeScene)
-            .background(
-                RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous)
-                    .fill(LP.sheet)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous)
-                    .strokeBorder(LP.line, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous))
             if caption {
                 Text(sceneCaption)
                     .font(.system(size: 12))
@@ -1626,7 +1632,7 @@ struct LPNetworkMap: View {
             .frame(height: 36)
             .background {
                 if active {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(LP.ink)
                         .matchedGeometryEffect(id: "scene-active", in: sceneNS)
                 }
@@ -1865,9 +1871,11 @@ struct LPNetworkMap: View {
 
 // MARK: - 小件
 
-/// 一个地方：图标 + 名字 + 一句状态。悬停时图标描朱红。
+/// 一个地方：一颗小行星——球体质感、大气辉光、图标住在球心。
+/// 状态写在球下方：亮了就是这路通着。
 private struct LPPlaceButton: View {
     let place: LPPlace
+    let tint: Color
     let status: String
     let active: Bool
     let action: () -> Void
@@ -1876,21 +1884,29 @@ private struct LPPlaceButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 ZStack {
-                    Circle().fill(LP.sheet).frame(width: 34, height: 34)
-                    Circle().strokeBorder(hovering ? LP.accent : LP.lineStrong, lineWidth: 1).frame(width: 34, height: 34)
+                    Circle()
+                        .fill(RadialGradient(
+                            gradient: Gradient(colors: [tint.opacity(hovering || active ? 0.32 : 0.15),
+                                                        tint.opacity(0.05), .clear]),
+                            center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: 44))
+                        .frame(width: 50, height: 50)
+                    Circle()
+                        .strokeBorder(hovering ? LP.accent : tint.opacity(hovering ? 0.8 : 0.45), lineWidth: 1.3)
+                        .frame(width: 36, height: 36)
                     Image(systemName: place.icon)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(hovering ? LP.accent : LP.text)
+                        .foregroundStyle(hovering ? LP.accent : (active ? tint : LP.text))
                 }
+                .frame(width: 50, height: 50)
                 Text(place.title)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(LP.text)
                     .lineLimit(1)
                 Text(status)
-                    .font(.system(size: 10))
-                    .foregroundStyle(active ? LP.mint : LP.textTertiary)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(active ? tint : LP.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -1899,7 +1915,7 @@ private struct LPPlaceButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .scaleEffect(hovering ? 1.06 : 1)
+        .scaleEffect(hovering ? 1.08 : 1)
         .lpAnimation(LPMotion.quick, value: hovering)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(place.title)，\(status)")
@@ -1910,12 +1926,13 @@ private struct LPPlaceButton: View {
 private struct LPObservedPlace<Model: ObservableObject>: View {
     @ObservedObject var model: Model
     let place: LPPlace
+    let tint: Color
     let active: (Model) -> Bool
     let status: (Model) -> String
     let action: () -> Void
 
     var body: some View {
-        LPPlaceButton(place: place, status: status(model), active: active(model), action: action)
+        LPPlaceButton(place: place, tint: tint, status: status(model), active: active(model), action: action)
     }
 }
 
