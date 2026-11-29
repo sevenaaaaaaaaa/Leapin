@@ -72,6 +72,10 @@ struct LPPlanetSystem: View {
     @State private var departing: UnitPoint?
     @State private var mouse: CGPoint?
     @State private var settled = false
+    /// 拖拽轻微旋转星域 3D 相机视角（双击复位）。
+    @State private var dragYaw: Double = 0
+    @State private var dragPitch: Double = 0
+    @State private var lastDrag: CGSize = .zero
 
     private var status: ResidentStatus { resident.status }
     private var running: Bool { engine.state == .running }
@@ -81,7 +85,11 @@ struct LPPlanetSystem: View {
 
     var body: some View {
         GeometryReader { geo in
-            let g = LPPlanetGeometry(size: geo.size)
+            let mouseYaw = mouse.map { ($0.x / max(geo.size.width, 1) - 0.5) * 0.22 } ?? 0
+            let mousePitch = mouse.map { ($0.y / max(geo.size.height, 1) - 0.5) * 0.14 } ?? 0
+            let g = LPPlanetGeometry(size: geo.size,
+                                     yaw: reduceMotion ? 0 : dragYaw + mouseYaw,
+                                     pitch: reduceMotion ? 0.24 : 0.24 + dragPitch + mousePitch)
             ZStack(alignment: .topLeading) {
                 canvas(g)
                 planetButtons(g)
@@ -90,6 +98,22 @@ struct LPPlanetSystem: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        guard !reduceMotion else { return }
+                        let dx = value.translation.width - lastDrag.width
+                        let dy = value.translation.height - lastDrag.height
+                        lastDrag = value.translation
+                        dragYaw = min(0.65, max(-0.65, dragYaw + Double(dx) * 0.0045))
+                        dragPitch = min(0.38, max(-0.22, dragPitch + Double(dy) * 0.0035))
+                    }
+                    .onEnded { _ in lastDrag = .zero }
+            )
+            .onTapGesture(count: 2) {
+                LPMotion.run(LPMotion.spring) { dragYaw = 0; dragPitch = 0 }
+            }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location): mouse = location
@@ -139,48 +163,48 @@ struct LPPlanetSystem: View {
         let clock = now.timeIntervalSinceReferenceDate
         let ink = LP.text
 
-        // 深空的底：两团极淡的星云让空间有远近，星尘三层视差。
-        for (center, radius, alpha) in [(CGPoint(x: g.size.width * 0.24, y: g.size.height * 0.2), 260.0, 0.05),
-                                        (CGPoint(x: g.size.width * 0.82, y: g.size.height * 0.68), 300.0, 0.04)] {
-            context.fill(circle(center, radius), with: .radialGradient(
-                Gradient(colors: [LP.text.opacity(alpha), .clear]), center: center, startRadius: 0, endRadius: radius))
+        // 深空星云 + 真 3D 球壳星尘（随相机转动呈现立体视差）。
+        for (world, radius, alpha) in [(Vec3(-260, 140, -280), 280.0, 0.055),
+                                       (Vec3(280, -80, -240), 310.0, 0.045)] {
+            let p = g.camera.project(world)
+            context.fill(circle(p.point, radius * p.scale), with: .radialGradient(
+                Gradient(colors: [LP.text.opacity(alpha), .clear]),
+                center: p.point, startRadius: 0, endRadius: radius * p.scale))
         }
-        let parallax = mouse.map { point in
-            CGSize(width: point.x / max(g.size.width, 1) - 0.5, height: point.y / max(g.size.height, 1) - 0.5)
-        } ?? .zero
-        for index in 0..<130 {
-            let far = index < 70
-            let seed = Double(index)
-            let x = (seed * 127.1).truncatingRemainder(dividingBy: max(g.size.width, 1))
-                + (far ? parallax.width * 8 : parallax.width * 22)
-            let y = (seed * 311.7).truncatingRemainder(dividingBy: max(g.size.height, 1))
-                + (far ? parallax.height * 6 : parallax.height * 15)
-            let twinkle: Double = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(clock * 0.9 + seed * 1.7)
-            let radius: CGFloat = (far ? 0.8 : 1.3) + (index % 13 == 0 ? 0.7 : 0)
-            context.fill(circle(CGPoint(x: x, y: y), radius),
-                         with: .color(ink.opacity((far ? 0.03 : 0.05) + 0.06 * twinkle)))
+        let drift = reduceMotion ? 0 : clock * 0.025
+        for index in 0..<140 {
+            let base = Spatial3D.fibonacciPoint(index: index, total: 140, radius: index % 2 == 0 ? 520 : 380)
+            let p = g.camera.project(base.rotatedY(drift))
+            let twinkle: Double = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(clock * 0.9 + Double(index) * 1.7)
+            let radius = CGFloat(max(0.6, (index % 11 == 0 ? 1.8 : 1.0) * p.scale))
+            context.fill(circle(p.point, radius),
+                         with: .color(ink.opacity((0.035 + 0.065 * twinkle) * p.fog)))
         }
 
-        // 三颗星球，各配各的质感与状态。
-        for planet in LPPlanet.allCases {
-            drawPlanet(context, planet: planet, geometry: g, now: now, clock: clock)
-        }
-
-        // 航线：从这台 Mac 到每颗星球的淡淡的弧。接通才亮。
+        // 3D 航线：从这台 Mac 弧向三颗星球的立体曲线。接通才亮。
         for planet in LPPlanet.allCases {
             var route = Path()
-            route.move(to: g.mac)
-            route.addQuadCurve(to: g.target(planet).center,
-                               control: g.routeControl(planet))
+            let steps = 36
+            for i in 0...steps {
+                let t = Double(i) / Double(steps)
+                let pt = g.routePoint(planet, t: t)
+                if i == 0 { route.move(to: pt) } else { route.addLine(to: pt) }
+            }
             let lit = running && (planet == .leapin || planetIsEngaged(planet))
             if lit {
-                context.stroke(route, with: .color(planet.color.opacity(0.30)),
-                               style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [1, 7],
-                                                  dashPhase: reduceMotion ? 0 : -CGFloat(clock * 10).truncatingRemainder(dividingBy: 8)))
+                context.stroke(route, with: .color(planet.color.opacity(0.32)),
+                               style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [2, 7],
+                                                  dashPhase: reduceMotion ? 0 : -CGFloat(clock * 12).truncatingRemainder(dividingBy: 9)))
             } else {
                 context.stroke(route, with: .color(ink.opacity(0.14)),
                                style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 7]))
             }
+        }
+
+        // 三颗星球按 3D 深度从远到近画（真遮挡关系）。
+        let sortedPlanets = LPPlanet.allCases.sorted { g.target($0).depth < g.target($1).depth }
+        for planet in sortedPlanets {
+            drawPlanet(context, planet: planet, geometry: g, now: now, clock: clock)
         }
 
         // 包：信息在网络中传递。种类来自真实决策，去向就是星球的方位。
@@ -245,33 +269,64 @@ struct LPPlanetSystem: View {
         let color = planet.color
         let alive = running && planetIsEngaged(planet)
 
-        // 大气辉光。
-        let halo: CGFloat = target.radius * (alive ? 1.42 : 1.22)
+        // 大气辉光（净化星球多一层厚重电离大气层，随真实过滤率增强）。
+        let haloFactor: CGFloat = planet == .purify
+            ? (alive ? 1.56 + CGFloat(status.filteredRate) * 0.25 : 1.28)
+            : (alive ? 1.42 : 1.22)
+        let halo: CGFloat = target.radius * haloFactor
         context.fill(circle(target.center, halo), with: .radialGradient(
-            Gradient(colors: [color.opacity(alive ? 0.22 : 0.10), .clear]),
-            center: target.center, startRadius: target.radius * 0.6, endRadius: halo))
+            Gradient(colors: [color.opacity(alive ? 0.25 : 0.10), .clear]),
+            center: target.center, startRadius: target.radius * 0.58, endRadius: halo))
 
-        // 星环的远半（画在球体后面）。
-        if planet == .leapin {
-            context.stroke(g.planetRing(planet, front: false), with: .color(color.opacity(0.35)),
-                           style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [1, 5]))
+        // 净化星球的双层大气层外壳 + 真实过滤率电离能量弧。
+        if planet == .purify {
+            let outerAtmo = target.radius * 1.24
+            let innerAtmo = target.radius * 1.12
+            context.stroke(circle(target.center, outerAtmo),
+                           with: .color(color.opacity(alive ? 0.34 : 0.16)),
+                           style: StrokeStyle(lineWidth: 1.2, dash: [3, 6],
+                                              dashPhase: reduceMotion ? 0 : -CGFloat(clock * 8).truncatingRemainder(dividingBy: 9)))
+            context.stroke(circle(target.center, innerAtmo),
+                           with: .color(color.opacity(alive ? 0.55 : 0.22)), lineWidth: 1.6)
+            if status.inspected > 0, status.filteredRate > 0 {
+                var arc = Path()
+                let sweep = max(18, min(330, status.filteredRate * 360))
+                arc.addArc(center: target.center, radius: innerAtmo,
+                           startAngle: .degrees(-90 - sweep / 2), endAngle: .degrees(-90 + sweep / 2), clockwise: false)
+                context.stroke(arc, with: .color(LP.accent.opacity(0.92)),
+                               style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+            }
         }
 
-        // 球体：受光面朝上的双层渐变。
+        // 星环的远半（3D 真实 Z 深度在星球后面的部分）。
+        if planet == .leapin {
+            for seg in g.planetRingSegments(planet, front: false) {
+                context.stroke(seg, with: .color(color.opacity(0.32)),
+                               style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            }
+        }
+
+        // 球体：受光面朝上的双层渐变 + 3D 纬线网格（建立球体体积感）。
         context.fill(circle(target.center, target.radius), with: .radialGradient(
-            Gradient(colors: [color.opacity(alive ? 0.30 : 0.14), color.opacity(0.04), .clear]),
+            Gradient(colors: [color.opacity(alive ? 0.34 : 0.15), color.opacity(0.05), .clear]),
             center: CGPoint(x: target.center.x - target.radius * 0.35, y: target.center.y - target.radius * 0.45),
             startRadius: 0, endRadius: target.radius * 1.6))
         context.fill(circle(target.center, target.radius), with: .radialGradient(
-            Gradient(colors: [LP.text.opacity(0.10), .clear]),
+            Gradient(colors: [LP.text.opacity(0.11), .clear]),
             center: CGPoint(x: target.center.x + target.radius * 0.5, y: target.center.y + target.radius * 0.55),
             startRadius: 0, endRadius: target.radius * 1.35))
 
-        // 表面光带：贴着球面的几条弧，运行时缓慢流动——星球活着的样子。
-        // 在图层副本里裁剪，不污染外面的绘制状态。
-        if alive, !reduceMotion {
-            context.drawLayer { layer in
-                layer.clip(to: circle(target.center, target.radius - 1.5))
+        // 表面 3D 经纬线 + 流动光带：贴着球面，在图层副本里裁剪。
+        context.drawLayer { layer in
+            layer.clip(to: circle(target.center, target.radius - 1.2))
+            for frac in [-0.45, 0.0, 0.45] {
+                let ry = target.radius * 0.24
+                let cy = target.center.y + target.radius * CGFloat(frac)
+                let rx = target.radius * CGFloat(max(0.2, (1 - frac * frac).squareRoot()))
+                layer.stroke(Path(ellipseIn: CGRect(x: target.center.x - rx, y: cy - ry, width: rx * 2, height: ry * 2)),
+                             with: .color(color.opacity(alive ? 0.14 : 0.08)), lineWidth: 0.9)
+            }
+            if alive, !reduceMotion {
                 for (offset, speed, width) in [(0.0, 0.06, 2.0), (2.1, -0.045, 1.4), (4.2, 0.05, 1.0)] {
                     let phase = clock * speed + offset
                     var band = Path()
@@ -282,9 +337,12 @@ struct LPPlanetSystem: View {
             }
         }
 
-        // 星环的近半（盖在球体上面）。
+        // 星环的近半（3D 真实 Z 深度在星球前方的部分，盖在球体上面）。
         if planet == .leapin {
-            context.stroke(g.planetRing(planet, front: true), with: .color(color.opacity(0.75)), lineWidth: 2.2)
+            for seg in g.planetRingSegments(planet, front: true) {
+                context.stroke(seg, with: .color(color.opacity(0.82)),
+                               style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
+            }
         }
 
         // 轮廓线。
@@ -334,8 +392,13 @@ struct LPPlanetSystem: View {
             if running { return "运行中 · 未接管" }
             return "待命"
         case .purify:
-            if engine.profile.adblock.enabled { return "已拦 \(status.blocked) · \(engine.adblockRuleCount) 条在守" }
-            return "尚未开启 · \(status.blocked) 次拦截记录"
+            if engine.profile.adblock.enabled {
+                if status.inspected > 0 {
+                    return "大气层已过滤 \(status.filteredRateText) · 拦 \(status.blocked)/访 \(status.inspected)"
+                }
+                return "大气层守护中 · \(engine.adblockRuleCount) 条在守"
+            }
+            return status.blocked > 0 ? "大气层未开启 · 历史拦 \(status.blocked) 次" : "大气层未开启"
         case .fuse:
             var count = 0
             var total = 0
@@ -349,9 +412,10 @@ struct LPPlanetSystem: View {
     // MARK: 包
 
     private func packetPosition(_ packet: LPSpacePacket, geometry g: LPPlanetGeometry, progress: Double) -> CGPoint {
-        let target = g.target(packet.planet)
-        let end = packet.kind == .blocked ? target.edge : target.center
-        return LPMapMath.quad(g.mac, g.routeControl(packet.planet), end, progress)
+        if packet.kind == .blocked {
+            return g.routePoint(packet.planet, t: progress * 0.88)
+        }
+        return g.routePoint(packet.planet, t: progress)
     }
 
     // MARK: 喂数据
@@ -619,52 +683,88 @@ private struct LPSpacePacket: Identifiable {
     }
 }
 
-/// 星域的几何：三颗星球与出发点。
+/// 星域的 3D 几何：三颗星球与出发点活在真实 3D 坐标系里，经 Camera3D 透视投影。
 struct LPPlanetGeometry {
     let size: CGSize
+    let camera: Camera3D
+    let macWorld: Vec3
     let mac: CGPoint
 
-    init(size: CGSize) {
+    init(size: CGSize, yaw: Double = 0, pitch: Double = 0.24) {
         self.size = size
-        mac = CGPoint(x: size.width / 2, y: size.height - 96)
+        let minDim = Double(min(size.width, size.height))
+        let focal = max(560, minDim * 1.15)
+        let distance = focal * 1.05
+        let cam = Camera3D(center: CGPoint(x: size.width / 2, y: size.height * 0.48),
+                           focal: focal, distance: distance, yaw: yaw, pitch: pitch)
+        self.camera = cam
+        self.macWorld = Vec3(0, -Double(size.height) * 0.34, 150)
+        self.mac = cam.project(macWorld).point
     }
 
-    /// 星球的落位与大小：Leapin 最大在上，净化在左下，融合在右下——信息的去处一眼可读。
-    func target(_ planet: LPPlanet) -> (center: CGPoint, radius: CGFloat, edge: CGPoint, impact: CGPoint) {
+    private func worldCenter(_ planet: LPPlanet) -> Vec3 {
+        let spreadX = Double(min(size.width * 0.25, 310))
+        let spreadY = Double(min(size.height * 0.16, 130))
         switch planet {
-        case .leapin:
-            let center = CGPoint(x: size.width / 2, y: size.height * 0.34)
-            let radius = min(size.width, size.height) * 0.115
-            return (center, radius, CGPoint(x: center.x, y: center.y - radius), center)
-        case .purify:
-            let center = CGPoint(x: size.width * 0.26, y: size.height * 0.52)
-            let radius = min(size.width, size.height) * 0.082
-            return (center, radius, CGPoint(x: center.x - radius, y: center.y - radius * 0.4), center)
-        case .fuse:
-            let center = CGPoint(x: size.width * 0.74, y: size.height * 0.52)
-            let radius = min(size.width, size.height) * 0.082
-            return (center, radius, CGPoint(x: center.x + radius, y: center.y - radius * 0.4), center)
+        case .leapin: return Vec3(0, spreadY, -70)
+        case .purify: return Vec3(-spreadX, -spreadY * 0.22, 60)
+        case .fuse: return Vec3(spreadX, -spreadY * 0.22, 40)
         }
     }
 
-    /// 航线的控制点：从 Mac 出发向上散开，弧度朝星球一侧弯。
-    func routeControl(_ planet: LPPlanet) -> CGPoint {
-        let target = target(planet).center
-        let mid = LPMapMath.lerp(mac, target, 0.5)
-        let dx = target.x - mac.x
-        return CGPoint(x: mid.x + dx * 0.22, y: mid.y - 26)
+    private func baseRadius(_ planet: LPPlanet) -> Double {
+        let base = Double(min(size.width, size.height))
+        switch planet {
+        case .leapin: return base * 0.118
+        case .purify, .fuse: return base * 0.080
+        }
     }
 
-    /// Leapin 星球的环：椭圆的前后两半分开画，穿过星球。
-    /// 椭圆路径的遍历从右缘出发逆时针（上半先走），所以后半是 0…0.5、前半是 0.5…1；
-    /// 视觉上错了就对调两半的区间。
-    func planetRing(_ planet: LPPlanet, front: Bool) -> Path {
-        let target = target(planet)
-        var full = Path()
-        let rx = target.radius * 1.75
-        let ry = target.radius * 0.5
-        full.addEllipse(in: CGRect(x: target.center.x - rx, y: target.center.y - ry,
-                                   width: rx * 2, height: ry * 2))
-        return front ? full.trimmedPath(from: 0.5, to: 1.0) : full.trimmedPath(from: 0, to: 0.5)
+    /// 星球投影结果：带真实 3D 缩放半径、深度与大气边缘撞击点。
+    func target(_ planet: LPPlanet) -> (center: CGPoint, radius: CGFloat, edge: CGPoint, impact: CGPoint, depth: Double) {
+        let world = worldCenter(planet)
+        let proj = camera.project(world)
+        let r = CGFloat(baseRadius(planet) * proj.scale)
+        let edge = CGPoint(x: proj.point.x + (planet == .purify ? -r * 1.12 : r * 1.12),
+                           y: proj.point.y - r * 0.36)
+        let impact = CGPoint(x: edge.x + (planet == .purify ? -24 : 24), y: edge.y - 18)
+        return (proj.point, r, edge, impact, proj.depth)
+    }
+
+    /// 3D 航线采样点：从 Mac 到星球的立体弧线。
+    func routePoint(_ planet: LPPlanet, t: Double) -> CGPoint {
+        let end = worldCenter(planet)
+        let mid = Vec3.lerp(macWorld, end, 0.5)
+        let control = Vec3(mid.x * 1.18, mid.y + 42, mid.z + 65)
+        return camera.project(Vec3.quad(macWorld, control, end, t)).point
+    }
+
+    /// Leapin 星球的 3D 倾斜星环：采样 3D 轨道点并按变换后的 Z 深度分成「球后 / 球前」两批线段。
+    func planetRingSegments(_ planet: LPPlanet, front: Bool) -> [Path] {
+        let centerWorld = worldCenter(planet)
+        let centerDepth = camera.transform(centerWorld).z
+        let orbit = Orbit3D(radius: baseRadius(planet) * 1.78, tiltX: 0.36, tiltZ: -0.22, yOffset: 0)
+        let samples = orbit.sample(steps: 96)
+        var paths: [Path] = []
+        var current: Path?
+        for worldOffset in samples {
+            let worldPt = centerWorld + worldOffset
+            let proj = camera.project(worldPt)
+            let isFront = proj.depth >= centerDepth
+            if isFront == front {
+                if current == nil {
+                    var p = Path()
+                    p.move(to: proj.point)
+                    current = p
+                } else {
+                    current?.addLine(to: proj.point)
+                }
+            } else if let finished = current {
+                paths.append(finished)
+                current = nil
+            }
+        }
+        if let finished = current { paths.append(finished) }
+        return paths
     }
 }

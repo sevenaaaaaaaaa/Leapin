@@ -213,4 +213,31 @@ final class ResidentStatusTests: XCTestCase {
         let status = store.update(input(exit: nil, exitGroup: nil))
         XCTAssertEqual(status.subtitle, "海外 · GLOBAL › HK 01", "浮窗不必自己再取一次快照")
     }
+
+    func testFilteredRateReflectsRealInspectedAndBlockedCounts() {
+        let empty = ResidentStatus.make(input(), rates: .zero)
+        XCTAssertEqual(empty.inspected, 0)
+        XCTAssertEqual(empty.allowed, 0)
+        XCTAssertEqual(empty.filteredRate, 0)
+        XCTAssertEqual(empty.filteredRateText, "—", "没有流量时不编造过滤率")
+
+        var stats = EngineStats()
+        stats.inspected = 200
+        stats.blocked = 35
+        let active = ResidentStatus.make(input(stats: stats), rates: .zero)
+        XCTAssertEqual(active.inspected, 200)
+        XCTAssertEqual(active.allowed, 165)
+        XCTAssertEqual(active.filteredRate, 0.175, accuracy: 0.0001)
+        XCTAssertEqual(active.filteredRateText, "18%")
+
+        var tiny = EngineStats()
+        tiny.inspected = 500
+        tiny.blocked = 1
+        XCTAssertEqual(ResidentStatus.make(input(stats: tiny), rates: .zero).filteredRateText, "<1%")
+
+        var clean = EngineStats()
+        clean.inspected = 40
+        clean.blocked = 0
+        XCTAssertEqual(ResidentStatus.make(input(stats: clean), rates: .zero).filteredRateText, "0%")
+    }
 }

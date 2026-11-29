@@ -59,69 +59,149 @@ enum LPPlace: String, Identifiable, CaseIterable {
     }
 }
 
-/// 星图的几何：一个望进去的空间。中心、轨道、判据环都压扁成透视椭圆——
-/// 顶上是远方（小而淡），底下是近处（大而亮）。角度与归簇还在纯模型里，
-/// 这里只负责把「抽象方位」投影成「空间的落点」。
+/// 星图的 3D 几何：真三维右手坐标系（+X 右，+Y 上，+Z 朝向观察者）经 Camera3D 透视投影。
+/// 拖拽可自由旋转视角，轨道、节点、数据包按真实 Z 深度排序并前后遮挡中央 Mac 核心。
 struct LPMapGeometry {
     let size: CGSize
+    let camera: Camera3D
     let center: CGPoint
-    /// 世界轨道的半径。
+    /// 3D 空间里的世界轨道半径。
     let radius: CGFloat
-    /// 判据环的半径。
+    /// 3D 空间里的判据环半径。
     let shell: CGFloat
     /// 场景导轨（左上角）占多宽。
     let railWidth: CGFloat
-    /// 「其他」那一簇离中心多远（外层轨道）。够高就画满外圈；高度不够时贴着轨道上沿。
+    /// 「其他」那一簇的外层轨道倍率。
     let otherRing: CGFloat
-    /// 轨道的纵向压扁比。
-    static let squash: CGFloat = 0.62
 
-    /// - Parameter hasOther: 图上有没有「其他」地区的出口。它悬在轨道外更高处，决定轨道能画多大。
-    init(size: CGSize, hasOther: Bool) {
+    let worldOrbit: Orbit3D
+    let otherOrbit: Orbit3D
+    let judgeOrbit: Orbit3D
+    let nearOrbit: Orbit3D
+
+    init(size: CGSize, hasOther: Bool, yaw: Double = 0, pitch: Double = 0.42) {
         self.size = size
-        center = CGPoint(x: size.width / 2, y: size.height * 0.58)
-        // 上方要放得下出口的大字（或其他簇），下方要放得下直连、几个地方和问路框。
-        let topFactor: CGFloat = hasOther ? LPRegion.other.ring * Self.squash : Self.squash
-        let headroom = hasOther ? (center.y - 60) / topFactor : (center.y - 122) / Self.squash
-        let foothold = (size.height - center.y - 100) / Self.squash
-        radius = max(90, min(size.width * 0.34, foothold, headroom))
-        shell = max(46, radius * 0.27)
+        let minDim = min(size.width, size.height)
+        let focal = Double(max(620, minDim * 1.18))
+        let distance = focal * 1.06
+        let screenCenter = CGPoint(x: size.width / 2, y: size.height * 0.47)
+        let cam = Camera3D(center: screenCenter, focal: focal, distance: distance, yaw: yaw, pitch: pitch)
+        self.camera = cam
+        self.center = cam.project(.zero).point
+
+        let maxR = min(size.width * 0.34, size.height * (hasOther ? 0.31 : 0.36))
+        radius = max(110, maxR)
+        shell = max(56, radius * 0.34)
         railWidth = min(388, max(240, size.width - 242))
-        otherRing = min(LPRegion.other.ring, (center.y - 64) / (Self.squash * max(radius, 1)))
+        otherRing = hasOther ? 1.24 : 1.0
+
+        worldOrbit = Orbit3D(radius: Double(radius), tiltX: 0.14, tiltZ: -0.05, yOffset: 16)
+        otherOrbit = Orbit3D(radius: Double(radius * otherRing), tiltX: -0.08, tiltZ: 0.06, yOffset: 30)
+        judgeOrbit = Orbit3D(radius: Double(shell), tiltX: 0.24, tiltZ: 0.10, yOffset: 0)
+        nearOrbit = Orbit3D(radius: Double(radius * 0.58), tiltX: -0.14, tiltZ: -0.06, yOffset: -22)
     }
 
-    /// 投影：先算平面极坐标，再把纵向压扁。整张图的近大远小都从这一个函数出去。
+    func worldPoint(_ angle: Double, factor: CGFloat = 1) -> Vec3 {
+        let base = worldOrbit.point(degrees: angle)
+        return Vec3(base.x * Double(factor), base.y, base.z * Double(factor))
+    }
+
+    func worldPoint(_ node: LPWorldNode) -> Vec3 {
+        if node.region == .other {
+            return otherOrbit.point(degrees: node.angle)
+        }
+        return worldOrbit.point(degrees: node.angle)
+    }
+
+    func worldPoint(_ place: LPPlace) -> Vec3 {
+        nearOrbit.point(degrees: place.angle)
+    }
+
+    func project(_ world: Vec3) -> Projected3D {
+        camera.project(world)
+    }
+
     func point(_ angle: Double, _ factor: CGFloat = 1) -> CGPoint {
-        let flat = LPWorldLayout.point(center: center, radius: radius, angle: angle, factor: factor)
-        return CGPoint(x: flat.x, y: center.y - (center.y - flat.y) * Self.squash)
+        camera.project(worldPoint(angle, factor: factor)).point
     }
 
-    /// 近大远小：90°（最远）0.78，0°/180°（两侧）1.04，270°（最近）1.30。
-    /// 节点的大小、字的字号、地方的缩放都乘它。
     func depth(_ angle: Double) -> CGFloat {
-        CGFloat(1.04 - 0.26 * sin(angle * .pi / 180))
+        CGFloat(camera.project(worldPoint(angle)).scale)
     }
 
-    /// 「其他」簇走自己的外层轨道，从地图中心画一整圈——星不再吊在半空。
     func point(_ node: LPWorldNode) -> CGPoint {
-        let ring = node.region == .other ? otherRing : node.radius
-        return self.point(node.angle, ring)
+        camera.project(worldPoint(node)).point
     }
 
-    func point(_ place: LPPlace) -> CGPoint { point(place.angle, place.distance) }
-
-    /// 一圈透视椭圆的路径：世界轨道和判据环都是它。
-    func ellipse(_ radius: CGFloat, offset: CGSize = .zero) -> Path {
-        Path(ellipseIn: CGRect(x: center.x + offset.width - radius,
-                               y: center.y + offset.height - radius * Self.squash,
-                               width: radius * 2, height: radius * 2 * Self.squash))
+    func point(_ place: LPPlace) -> CGPoint {
+        camera.project(worldPoint(place)).point
     }
 
-    /// 上闸：去世界的路从这里出判据环。下闸：落向直连的路从这里出。
-    var gateTop: CGPoint { point(90, shell / radius) }
-    var gateBottom: CGPoint { point(270, shell / radius) }
-    /// 直连星：判据环的正下方，离这台 Mac 最近的一站。
-    var direct: CGPoint { point(270, 0.48) }
+    /// 把一条 3D 轨道拆成「核后方 / 核前方」两批路径线段，实现真实遮挡。
+    func orbitSegments(_ orbit: Orbit3D, front: Bool, startDegrees: Double = 0, endDegrees: Double = 360, steps: Int = 88) -> [Path] {
+        let samples = orbit.sample(steps: steps, startDegrees: startDegrees, endDegrees: endDegrees)
+        var paths: [Path] = []
+        var current: Path?
+        for pt in samples {
+            let proj = camera.project(pt)
+            let isFront = proj.depth >= 0
+            if isFront == front {
+                if current == nil {
+                    var p = Path()
+                    p.move(to: proj.point)
+                    current = p
+                } else {
+                    current?.addLine(to: proj.point)
+                }
+            } else if let finished = current {
+                paths.append(finished)
+                current = nil
+            }
+        }
+        if let finished = current { paths.append(finished) }
+        return paths
+    }
+
+    /// 冲击波的 3D 椭圆波环。
+    func wavePath(radius r: CGFloat) -> Path {
+        let wave = Orbit3D(radius: Double(r), tiltX: 0.14, tiltZ: -0.05, yOffset: 8)
+        let samples = wave.sample(steps: 72)
+        var path = Path()
+        for (i, pt) in samples.enumerated() {
+            let screen = camera.project(pt).point
+            if i == 0 { path.move(to: screen) } else { path.addLine(to: screen) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// 3D 二次贝塞尔曲线：在 3D 空间抬升弧度后再投影，立体感随视角自然变化。
+    func curve3D(from a: Vec3, to b: Vec3, liftY: Double = 36, steps: Int = 28) -> Path {
+        let mid = Vec3.lerp(a, b, 0.5)
+        let ctrl = Vec3(mid.x, mid.y + liftY, mid.z)
+        var path = Path()
+        for i in 0...steps {
+            let t = Double(i) / Double(steps)
+            let screen = camera.project(Vec3.quad(a, ctrl, b, t)).point
+            if i == 0 { path.move(to: screen) } else { path.addLine(to: screen) }
+        }
+        return path
+    }
+
+    func curvePoint3D(from a: Vec3, to b: Vec3, liftY: Double = 36, t: Double) -> Projected3D {
+        let mid = Vec3.lerp(a, b, 0.5)
+        let ctrl = Vec3(mid.x, mid.y + liftY, mid.z)
+        return camera.project(Vec3.quad(a, ctrl, b, t))
+    }
+
+    /// 上闸（去世界）/ 下闸（去直连）的 3D 坐标与投影。
+    var gateTopWorld: Vec3 { judgeOrbit.point(degrees: 90) }
+    var gateBottomWorld: Vec3 { judgeOrbit.point(degrees: 270) }
+    var directWorld: Vec3 { nearOrbit.point(degrees: 270) }
+
+    var gateTop: CGPoint { camera.project(gateTopWorld).point }
+    var gateBottom: CGPoint { camera.project(gateBottomWorld).point }
+    var direct: CGPoint { camera.project(directWorld).point }
 }
 
 enum LPMapMath {
@@ -242,6 +322,10 @@ struct LPNetworkMap: View {
     @State private var lanScanning = false
     @State private var lanHovering = false
     @State private var discovery = NASDiscovery()
+    /// 拖拽自由旋转 3D 视角（双击复位）。
+    @State private var dragYaw: Double = 0
+    @State private var dragPitch: Double = 0
+    @State private var lastDrag: CGSize = .zero
 
     private var status: ResidentStatus { resident.status }
     private var running: Bool { engine.state == .running }
@@ -282,11 +366,31 @@ struct LPNetworkMap: View {
 
     var body: some View {
         GeometryReader { geo in
-            let g = LPMapGeometry(size: geo.size, hasOther: hasOtherNodes)
+            let mouseYaw = mouse.map { ($0.x / max(geo.size.width, 1) - 0.5) * 0.24 } ?? 0
+            let mousePitch = mouse.map { ($0.y / max(geo.size.height, 1) - 0.5) * 0.14 } ?? 0
+            let g = LPMapGeometry(size: geo.size,
+                                  hasOther: hasOtherNodes,
+                                  yaw: reduceMotion ? 0 : dragYaw + mouseYaw,
+                                  pitch: reduceMotion ? 0.42 : 0.42 + dragPitch + mousePitch)
             ZStack(alignment: .topLeading) {
-                // 图上任意一处点一下，收起展开的工具。
+                // 图上任意一处点一下，收起展开的工具；拖拽旋转 3D 视角，双击复位。
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture { if toolsOpen { toggleTools() } }
+                    .onTapGesture(count: 2) {
+                        LPMotion.run(LPMotion.spring) { dragYaw = 0; dragPitch = 0 }
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 6)
+                            .onChanged { value in
+                                guard !reduceMotion else { return }
+                                let dx = value.translation.width - lastDrag.width
+                                let dy = value.translation.height - lastDrag.height
+                                lastDrag = value.translation
+                                dragYaw = min(0.95, max(-0.95, dragYaw + Double(dx) * 0.005))
+                                dragPitch = min(0.45, max(-0.25, dragPitch + Double(dy) * 0.004))
+                            }
+                            .onEnded { _ in lastDrag = .zero }
+                    )
                 canvas(g)
                 exitButtons(g)
                 reactor(g)
@@ -295,7 +399,8 @@ struct LPNetworkMap: View {
                 judgeLabel(g)
                 bendLabel(g)
                 directLabel(g)
-                places(g)
+                activeSatellites(g)
+                dockBar(g)
                 if toolsOpen { toolSatellites(g) }
                 sceneRail(g)
                 recentDecisions(g)
@@ -443,20 +548,15 @@ struct LPNetworkMap: View {
                      at: point, anchor: anchor)
     }
 
-    private func quadPath(_ from: CGPoint, _ to: CGPoint, bow: Double, pivot: CGPoint) -> Path {
-        var path = Path()
-        path.move(to: from)
-        path.addQuadCurve(to: to, control: LPMapMath.control(from, to, bow: bow, pivot: pivot))
-        return path
-    }
-
     private func draw(_ context: GraphicsContext, geometry g: LPMapGeometry, now: Date) {
         let life = now.timeIntervalSince(appeared)
         let enter: Double = reduceMotion || settled ? 1 : min(1, max(0, life / 0.7))
         let ink = LP.text
         let nodes = worldNodes
         let star = starNode
-        let starPoint = star.map { g.point($0) } ?? g.point(90)
+        let starWorld = star.map { g.worldPoint($0) } ?? g.worldPoint(90)
+        let starProj = g.project(starWorld)
+        let starPoint = starProj.point
         let gateTop = g.gateTop
         let clock = now.timeIntervalSinceReferenceDate
 
@@ -464,7 +564,6 @@ struct LPNetworkMap: View {
         let igniteP = igniteRef.map { LPMapMath.easeOutBack(min(1, max(0, now.timeIntervalSince($0) / 0.55))) } ?? 1.0
         let dimQ = dimAt.map { LPMapMath.easeOut(min(1, max(0, now.timeIntervalSince($0) / 0.35))) } ?? 0.0
         let morphT = morphAt.map { LPMapMath.easeOut(min(1, max(0, now.timeIntervalSince($0) / 0.6))) } ?? 1.0
-        // 星跃走大弧线：进度先记原始值，落点沿弧算。
         let leapT = leapAt.map { min(1, max(0, now.timeIntervalSince($0) / 0.5)) } ?? 1.0
         var leapHome = starPoint
         if let leapFrom {
@@ -472,123 +571,112 @@ struct LPNetworkMap: View {
             leapHome = LPMapMath.quad(leapFrom, lift, starPoint, LPMapMath.easeOutBack(leapT))
         }
 
-        // 星尘两层：远层慢、近层快，随鼠标轻轻偏移——你动一下鼠标，整个空间都在回应你。
-        let parallax = mouse.map { point in
-            CGSize(width: point.x / max(g.size.width, 1) - 0.5, height: point.y / max(g.size.height, 1) - 0.5)
-        } ?? .zero
-        for index in 0..<110 {
-            let far = index < 60
-            let seed = Double(index)
-            let x = (seed * 127.1).truncatingRemainder(dividingBy: max(g.size.width, 1))
-                + (far ? parallax.width * 10 : parallax.width * 24)
-            let y = (seed * 311.7).truncatingRemainder(dividingBy: max(g.size.height, 1))
-                + (far ? parallax.height * 7 : parallax.height * 16)
-            let twinkle: Double = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(clock * 0.9 + seed * 1.7)
-            let radius: CGFloat = (far ? 0.8 : 1.2) + (index % 11 == 0 ? 0.6 : 0)
-            context.fill(circle(CGPoint(x: x, y: y), radius),
-                         with: .color(ink.opacity((far ? 0.03 : 0.05) + 0.06 * twinkle)))
+        // 1. 3D 深空星云 + 黄金螺旋球壳星尘（随相机自由旋转）
+        for (world, radius, alpha) in [(Vec3(-260, 130, -260), 260.0, 0.05),
+                                       (Vec3(270, -70, -220), 280.0, 0.04)] {
+            let p = g.project(world)
+            context.fill(circle(p.point, radius * p.scale), with: .radialGradient(
+                Gradient(colors: [LP.text.opacity(alpha), .clear]),
+                center: p.point, startRadius: 0, endRadius: radius * p.scale))
+        }
+        let drift = reduceMotion ? 0 : clock * 0.02
+        for index in 0..<130 {
+            let base = Spatial3D.fibonacciPoint(index: index, total: 130, radius: index % 2 == 0 ? 520 : 370)
+            let p = g.project(base.rotatedY(drift))
+            let twinkle: Double = reduceMotion ? 0.5 : 0.5 + 0.5 * sin(clock * 0.9 + Double(index) * 1.7)
+            let radius = CGFloat(max(0.6, (index % 11 == 0 ? 1.7 : 0.95) * p.scale))
+            context.fill(circle(p.point, radius),
+                         with: .color(ink.opacity((0.03 + 0.06 * twinkle) * p.fog)))
         }
 
-        // 深空的底：两团极淡的星云，星球内部和星域是同一个空间。
-        for (center, radius, alpha) in [(CGPoint(x: g.size.width * 0.26, y: g.size.height * 0.26), 240.0, 0.05),
-                                        (CGPoint(x: g.size.width * 0.78, y: g.size.height * 0.62), 260.0, 0.04)] {
-            context.fill(circle(center, radius), with: .radialGradient(
-                Gradient(colors: [LP.text.opacity(alpha), .clear]), center: center, startRadius: 0, endRadius: radius))
-        }
-
-        // 轨道：一圈柔光带 + 点线。接通时整圈随冲击波微微亮起。
-        context.stroke(g.ellipse(g.radius), with: .color(ink.opacity(0.06)), lineWidth: 14)
-        context.stroke(g.ellipse(g.radius), with: .color(ink.opacity(0.10)), lineWidth: 1.2)
-        var arc = Path()
+        // 2. 后半轨道（Z < 0，被中央 Mac 核心遮挡）
         let span = (LPWorldLayout.arcEnd - LPWorldLayout.arcStart) * enter
-        for step in 0...72 {
-            let point = g.point(90 - span / 2 + span * Double(step) / 72)
-            if step == 0 { arc.move(to: point) } else { arc.addLine(to: point) }
+        for seg in g.orbitSegments(g.worldOrbit, front: false) {
+            context.stroke(seg, with: .color(ink.opacity(0.05)), lineWidth: 12)
+            context.stroke(seg, with: .color(ink.opacity(0.11)), lineWidth: 1.1)
         }
-        context.stroke(arc, with: .color(ink.opacity(0.5)),
-                       style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [0.1, 5.4]))
-
-        // 地区名：写在轨道的内侧、各自那一簇点的下方。轨道外侧整条带留给出口的大字。
-        // 星所在的那个地区不写——它的名字并进了大字的第二行。
-        for region in LPRegion.allCases where region != .other && region != star?.region {
-            text(context, region.title, at: g.point(region.angle, 0.82), size: 12 * g.depth(region.angle),
-                 weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.6)
+        for seg in g.orbitSegments(g.worldOrbit, front: false, startDegrees: 90 - span / 2, endDegrees: 90 + span / 2) {
+            context.stroke(seg, with: .color(ink.opacity(0.40)),
+                           style: StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [0.1, 5.4]))
         }
         if nodes.contains(where: { $0.region == .other }) {
-            // 外层轨道：一整圈更淡的椭圆。「其他」簇的星住在它上面，不再是无依的悬浮点。
-            context.stroke(g.ellipse(g.radius * g.otherRing), with: .color(ink.opacity(0.07)), lineWidth: 1)
-            context.stroke(g.ellipse(g.radius * g.otherRing), with: .color(ink.opacity(0.22)),
-                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.1, 6]))
-            text(context, LPRegion.other.title,
-                 at: g.point(90, g.otherRing + 0.14), size: 12, weight: .semibold,
-                 color: LP.textTertiary.opacity(enter), tracking: 1.6)
-        }
-
-        // 判据环：透视椭圆的玻璃环 + 两道闸。接通那一刻虚线高速转起来再稳住。
-        context.stroke(g.ellipse(g.shell), with: .color(running ? LP.accent.opacity(0.10) : ink.opacity(0.06)), lineWidth: 9)
-        context.stroke(g.ellipse(g.shell), with: .color(ink.opacity(0.40)),
-                       style: StrokeStyle(lineWidth: 1.2, dash: [3, 5],
-                                          dashPhase: reduceMotion ? 0 : -CGFloat(min(2, igniteP) * 90)))
-        for angle in [90.0, 270.0] {
-            let half = 7 * min(1.25, 0.3 + 0.95 * Double(max(0, igniteP)))
-            let gate = g.point(angle, (g.shell) / g.radius)
-            if running {
-                context.fill(circle(gate, 11), with: .radialGradient(
-                    Gradient(colors: [LP.accent.opacity(0.30), .clear]), center: gate, startRadius: 0, endRadius: 11))
+            for seg in g.orbitSegments(g.otherOrbit, front: false) {
+                context.stroke(seg, with: .color(ink.opacity(0.16)),
+                               style: StrokeStyle(lineWidth: 1.1, lineCap: .round, dash: [0.1, 6]))
             }
-            var tick = Path()
-            tick.move(to: g.point(angle, (g.shell - half) / g.radius))
-            tick.addLine(to: g.point(angle, (g.shell + half) / g.radius))
-            context.stroke(tick, with: .color(running ? LP.accent : ink.opacity(0.6)),
-                           style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+        }
+        for seg in g.orbitSegments(g.judgeOrbit, front: false) {
+            context.stroke(seg, with: .color(running ? LP.accent.opacity(0.09) : ink.opacity(0.05)), lineWidth: 8)
+            context.stroke(seg, with: .color(ink.opacity(0.32)),
+                           style: StrokeStyle(lineWidth: 1.1, dash: [3, 5],
+                                              dashPhase: reduceMotion ? 0 : -CGFloat(min(2, igniteP) * 90)))
+        }
+        // 近地卫星轨道（仅在有真实已绑定通路时亮起）
+        let hasActiveSatellite = app.company.active != nil || app.home.saved != nil || !lanDevices.isEmpty || lanScanning
+        if hasActiveSatellite {
+            for seg in g.orbitSegments(g.nearOrbit, front: false) {
+                context.stroke(seg, with: .color(ink.opacity(0.10)),
+                               style: StrokeStyle(lineWidth: 1.0, dash: [2, 6]))
+            }
         }
 
-        // 路：这台 Mac → 两道闸。
+        // 3. 地区名（按 3D 深度缩放与雾化）
+        for region in LPRegion.allCases where region != .other && region != star?.region {
+            let p = g.project(g.worldPoint(region.angle, factor: 0.80))
+            text(context, region.title, at: p.point, size: CGFloat(11.5 * p.scale),
+                 weight: .semibold, color: LP.textTertiary.opacity(enter * p.fog), tracking: 1.5)
+        }
+        if nodes.contains(where: { $0.region == .other }) {
+            let p = g.project(g.otherOrbit.point(degrees: 90) + Vec3(0, 22, 0))
+            text(context, LPRegion.other.title, at: p.point, size: CGFloat(11.5 * p.scale),
+                 weight: .semibold, color: LP.textTertiary.opacity(enter * p.fog), tracking: 1.5)
+        }
+
+        // 4. 3D 路由连线：这台 Mac -> 两道闸 -> 出口星 / 直连星
         for gate in [gateTop, g.gateBottom] {
             var approach = Path()
             approach.move(to: g.center)
             approach.addLine(to: gate)
-            context.stroke(approach, with: .color(ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+            context.stroke(approach, with: .color(ink.opacity(0.45)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
         }
-        // 闸 → 每一个出口的引线：所有出口都是从这一道闸出发的。
         for node in nodes where !node.current {
-            context.stroke(quadPath(gateTop, g.point(node), bow: 0.12, pivot: g.center),
-                           with: .color(ink.opacity(0.09 * enter)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+            let nodeWorld = g.worldPoint(node)
+            let p = g.project(nodeWorld)
+            context.stroke(g.curve3D(from: g.gateTopWorld, to: nodeWorld, liftY: 28, steps: 20),
+                           with: .color(ink.opacity(0.08 * enter * p.fog)),
+                           style: StrokeStyle(lineWidth: 1, lineCap: .round))
         }
-        // 主路：上闸 → 星。接通时路从闸里长出来；没在跑时是虚线；出口就是 DIRECT 时不画——没有这条路。
-        let main = quadPath(gateTop, starPoint, bow: 0.12, pivot: g.center)
+        let main = g.curve3D(from: g.gateTopWorld, to: starWorld, liftY: 42, steps: 32)
         let grown = main.trimmedPath(from: 0, to: min(1, max(0, igniteP)))
         if running {
             if exitIsDirect {
                 context.stroke(grown, with: .color(ink.opacity(0.12)),
                                style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 7]))
             } else {
-                context.stroke(grown, with: .color(LP.accent.opacity(0.9)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                context.stroke(grown, with: .color(LP.accent.opacity(0.92)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
             }
         } else {
-            context.stroke(main, with: .color(ink.opacity(0.30)),
+            context.stroke(main, with: .color(ink.opacity(0.32)),
                            style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3, 6]))
         }
-        // 下闸 → 直连。出口就是 DIRECT 时这条路是主角。
-        var down = Path()
-        down.move(to: g.gateBottom)
-        down.addLine(to: g.direct)
+
+        let down = g.curve3D(from: g.gateBottomWorld, to: g.directWorld, liftY: -14, steps: 18)
         if running && exitIsDirect {
             context.stroke(down, with: .color(LP.mint.opacity(0.95)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
         } else {
-            context.stroke(down, with: .color(running ? LP.mint.opacity(0.7) : ink.opacity(0.30)),
+            context.stroke(down, with: .color(running ? LP.mint.opacity(0.72) : ink.opacity(0.30)),
                            style: running ? StrokeStyle(lineWidth: 1.8, lineCap: .round)
                                           : StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [3, 6]))
         }
-        // 回家的隧道：绑定过就有路。Tailnet 在线时虚线朝家流，三枚小点沿隧道穿行——路上一直有东西在走。
+
+        // 回家的 3D 隧道（仅当真实绑定过时画出）
         if app.home.saved != nil {
-            let homePoint = g.point(.home)
-            let ringEnd = g.point(LPPlace.home.angle, g.shell / g.radius)
+            let homeWorld = g.worldPoint(.home)
+            let homePoint = g.project(homeWorld).point
+            let ringEndWorld = g.judgeOrbit.point(degrees: LPPlace.home.angle)
             let online = app.home.snapshot?.state == "Running"
-            var tunnel = Path()
-            tunnel.move(to: homePoint)
-            tunnel.addLine(to: ringEnd)
-            context.stroke(tunnel, with: .color(online ? LP.mint.opacity(0.75) : ink.opacity(0.25)),
+            let tunnel = g.curve3D(from: ringEndWorld, to: homeWorld, liftY: -12, steps: 20)
+            context.stroke(tunnel, with: .color(online ? LP.mint.opacity(0.78) : ink.opacity(0.28)),
                            style: StrokeStyle(lineWidth: online ? 1.6 : 1.2, lineCap: .round, dash: [2, 5],
                                               dashPhase: online && !reduceMotion
                                                   ? -CGFloat(clock * 12).truncatingRemainder(dividingBy: 7) : 0))
@@ -598,44 +686,192 @@ struct LPNetworkMap: View {
                 if !reduceMotion {
                     for step in 0..<3 {
                         let t = (clock * 0.45 + Double(step) / 3).truncatingRemainder(dividingBy: 1)
-                        context.fill(circle(LPMapMath.lerp(homePoint, ringEnd, t), 2.2), with: .color(LP.mint.opacity(0.85)))
+                        let pt = g.curvePoint3D(from: ringEndWorld, to: homeWorld, liftY: -12, t: t)
+                        context.fill(circle(pt.point, CGFloat(2.4 * pt.scale)), with: .color(LP.mint.opacity(0.88)))
                     }
                 }
             }
         }
 
-        // 接通的那一下：三圈波接连从判据环推出去，快而有力地扫过整张图。
+        // 公司内网 3D 链路（仅当已启用时画出）
+        if app.company.active != nil {
+            let companyWorld = g.worldPoint(.company)
+            let ringEndWorld = g.judgeOrbit.point(degrees: LPPlace.company.angle)
+            let link = g.curve3D(from: ringEndWorld, to: companyWorld, liftY: 10, steps: 20)
+            context.stroke(link, with: .color(LP.amber.opacity(0.72)),
+                           style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [3, 5],
+                                              dashPhase: reduceMotion ? 0 : -CGFloat(clock * 10).truncatingRemainder(dividingBy: 8)))
+        }
+
+        // 5. 后半出口节点（在核心之后，先画）
+        var seen: [LPRegion: Int] = [:]
+        let counts = Dictionary(grouping: nodes, by: \.region).mapValues(\.count)
+        let sortedNodes = nodes.enumerated().sorted { g.project(g.worldPoint($0.element)).depth < g.project(g.worldPoint($1.element)).depth }
+
+        func drawNode(_ index: Int, _ node: LPWorldNode) {
+            let proj = g.project(g.worldPoint(node))
+            var point = proj.point
+            var trailFrom: CGPoint?
+            if morphT < 1, let previous = cache.points[node.id] {
+                point = LPMapMath.lerp(previous, proj.point, morphT)
+                trailFrom = LPMapMath.lerp(previous, proj.point, max(0, morphT - 0.22))
+            }
+            let near = CGFloat(proj.scale)
+            let fade: Double = reduceMotion || settled ? 1 : min(1, max(0, (life - 0.2 - Double(index % 14) * 0.035) / 0.45))
+            let twinkle: Double = reduceMotion || !running ? 0 : 0.14 * sin(clock * 1.3 + Double(index) * 1.9)
+            if node.current {
+                let pulse: Double = reduceMotion ? 1 : 1 + 0.10 * sin(clock * 2.4)
+                let pop = reduceMotion ? 1 : 0.75 + 0.25 * Double(leapT)
+                if running {
+                    let glow = CGFloat((24 + 18 * Double(min(1, max(0, igniteP)))) * pulse) * near
+                    context.fill(circle(leapHome, glow), with: .radialGradient(
+                        Gradient(colors: [LP.accent.opacity(0.52), .clear]), center: leapHome, startRadius: 0, endRadius: glow))
+                    context.fill(circle(leapHome, CGFloat(7.5 * pop) * near), with: .color(LP.accent))
+                    context.stroke(circle(leapHome, CGFloat(13.5 * pulse) * near), with: .color(LP.accent.opacity(0.58)), lineWidth: 1.2)
+                } else {
+                    context.stroke(circle(leapHome, CGFloat(7 * pop) * near), with: .color(LP.accent.opacity(0.9)), lineWidth: 1.8)
+                    context.fill(circle(leapHome, 2.8 * near), with: .color(LP.accent))
+                }
+                return
+            }
+            let highlighted = hoveredNode == node.id
+            if let trailFrom {
+                var trail = Path()
+                trail.move(to: trailFrom)
+                trail.addLine(to: point)
+                context.stroke(trail, with: .color(LP.text.opacity(0.22 * proj.fog)),
+                               style: StrokeStyle(lineWidth: 1.4 * near, lineCap: .round))
+            }
+            context.fill(circle(point, (highlighted ? 4.8 : 3.4) * near),
+                         with: .color((highlighted ? LP.text : ink).opacity((highlighted ? 0.96 : 0.58 + twinkle) * fade * proj.fog)))
+            let order = seen[node.region, default: 0]
+            seen[node.region] = order + 1
+            let stride = labelStride(count: counts[node.region] ?? 1, radius: g.radius)
+            guard node.labelled && order % stride == 0 || highlighted else { return }
+            let label = highlighted ? (latencies[node.id].map { "\(node.id) · \($0) ms" } ?? node.id) : node.id
+            var at = CGPoint(x: point.x, y: point.y - 9 * near)
+            var anchor = UnitPoint.bottom
+            if node.region == .other {
+                at = CGPoint(x: point.x, y: point.y + 9 * near)
+                anchor = .top
+            } else if node.angle < 50 {
+                at = CGPoint(x: point.x + 9 * near, y: point.y)
+                anchor = .leading
+            } else if node.angle > 130 {
+                at = CGPoint(x: point.x - 9 * near, y: point.y)
+                anchor = .trailing
+            }
+            text(context, label, at: at, anchor: anchor, size: max(9.5, 10.5 * near),
+                 weight: highlighted ? .semibold : .medium,
+                 color: (highlighted ? LP.text : LP.textSecondary).opacity(fade * proj.fog))
+        }
+
+        for (index, node) in sortedNodes where g.project(g.worldPoint(node)).depth < 0 {
+            drawNode(index, node)
+        }
+
+        // 6. 中央 3D Mac 反应堆星球（球体渐变 + 纬线 + 双层反向旋转弧）
+        let coreR: CGFloat = running ? 17 : 13
+        let coreGlow: CGFloat = running ? (reduceMotion ? 34 : 34 + 6 * sin(clock * 2.6)) : 20
+        context.fill(circle(g.center, coreGlow), with: .radialGradient(
+            Gradient(colors: [(running ? LP.accent : ink).opacity(running ? 0.34 : 0.14), .clear]),
+            center: g.center, startRadius: 0, endRadius: coreGlow))
+        context.fill(circle(g.center, coreR), with: .radialGradient(
+            Gradient(colors: [(running ? LP.accent : ink).opacity(running ? 0.42 : 0.22),
+                              (running ? LP.accent : ink).opacity(0.08), LP.paper.opacity(0.9)]),
+            center: CGPoint(x: g.center.x - coreR * 0.35, y: g.center.y - coreR * 0.4),
+            startRadius: 0, endRadius: coreR * 1.5))
+        context.stroke(circle(g.center, coreR), with: .color((running ? LP.accent : ink).opacity(running ? 0.85 : 0.48)), lineWidth: 1.4)
+        context.fill(circle(g.center, 4.5), with: .color(running ? LP.accent : ink.opacity(0.85)))
+        if running, !reduceMotion {
+            let spinUp = 1 + (1 - min(1, max(0, igniteP))) * 5
+            let spin = clock * 0.9 * spinUp
+            for (ring, width, speed) in [(22.0, 1.8, 1.0), (27.0, 1.1, -1.0)] {
+                var rotor = Path()
+                rotor.addArc(center: g.center, radius: ring,
+                             startAngle: .degrees(spin * speed * 60), endAngle: .degrees(spin * speed * 60 + 275),
+                             clockwise: speed < 0)
+                context.stroke(rotor, with: .color(LP.accent.opacity(0.75)), lineWidth: width)
+            }
+        }
+
+        // 7. 前半轨道（Z >= 0，穿过中央 Mac 球体前方，建立真实 3D 遮挡）
+        for seg in g.orbitSegments(g.judgeOrbit, front: true) {
+            context.stroke(seg, with: .color(running ? LP.accent.opacity(0.12) : ink.opacity(0.07)), lineWidth: 9)
+            context.stroke(seg, with: .color(ink.opacity(0.46)),
+                           style: StrokeStyle(lineWidth: 1.3, dash: [3, 5],
+                                              dashPhase: reduceMotion ? 0 : -CGFloat(min(2, igniteP) * 90)))
+        }
+        for seg in g.orbitSegments(g.worldOrbit, front: true) {
+            context.stroke(seg, with: .color(ink.opacity(0.07)), lineWidth: 14)
+            context.stroke(seg, with: .color(ink.opacity(0.14)), lineWidth: 1.3)
+        }
+        for seg in g.orbitSegments(g.worldOrbit, front: true, startDegrees: 90 - span / 2, endDegrees: 90 + span / 2) {
+            context.stroke(seg, with: .color(ink.opacity(0.55)),
+                           style: StrokeStyle(lineWidth: 2.3, lineCap: .round, dash: [0.1, 5.4]))
+        }
+        if nodes.contains(where: { $0.region == .other }) {
+            for seg in g.orbitSegments(g.otherOrbit, front: true) {
+                context.stroke(seg, with: .color(ink.opacity(0.24)),
+                               style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.1, 6]))
+            }
+        }
+        if hasActiveSatellite {
+            for seg in g.orbitSegments(g.nearOrbit, front: true) {
+                context.stroke(seg, with: .color(ink.opacity(0.14)),
+                               style: StrokeStyle(lineWidth: 1.1, dash: [2, 6]))
+            }
+        }
+
+        // 两道闸（上闸去世界，下闸去直连）
+        for gateWorld in [g.gateTopWorld, g.gateBottomWorld] {
+            let gp = g.project(gateWorld)
+            if running {
+                context.fill(circle(gp.point, 11 * CGFloat(gp.scale)), with: .radialGradient(
+                    Gradient(colors: [LP.accent.opacity(0.32), .clear]),
+                    center: gp.point, startRadius: 0, endRadius: 11 * CGFloat(gp.scale)))
+            }
+            let half = CGFloat(6.5 * min(1.25, 0.3 + 0.95 * Double(max(0, igniteP))) * gp.scale)
+            var tick = Path()
+            tick.move(to: CGPoint(x: gp.point.x, y: gp.point.y - half))
+            tick.addLine(to: CGPoint(x: gp.point.x, y: gp.point.y + half))
+            context.stroke(tick, with: .color(running ? LP.accent : ink.opacity(0.65)),
+                           style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+        }
+
+        // 8. 3D 接通冲击波 / 断开收光波
         if let igniteRef, !reduceMotion {
             let age = now.timeIntervalSince(igniteRef)
             for (delay, reach) in [(0.0, 1.55), (0.10, 1.28), (0.20, 1.05)] {
                 let wave = age - delay
                 if wave >= 0, wave < 0.5 {
                     let t = wave / 0.5
-                    context.stroke(g.ellipse(g.shell + (g.radius * reach - g.shell) * LPMapMath.easeOut(t)),
+                    let r = g.shell + (g.radius * reach - g.shell) * LPMapMath.easeOut(t)
+                    context.stroke(g.wavePath(radius: r),
                                    with: .color(LP.accent.opacity(0.55 * (1 - t))), lineWidth: 2.2)
                 }
             }
         }
-        // 断开的那一下：一圈波急速从外圈收回来，光跟着回到中心。
         if let dimAt, !reduceMotion {
             let age = now.timeIntervalSince(dimAt)
             if age >= 0, age < 0.35 {
                 let t = age / 0.35
-                context.stroke(g.ellipse(g.shell + (g.radius - g.shell) * (1 - LPMapMath.easeOut(t))),
+                let r = g.shell + (g.radius - g.shell) * (1 - LPMapMath.easeOut(t))
+                context.stroke(g.wavePath(radius: r),
                                with: .color(ink.opacity(0.55 * (1 - t))), lineWidth: 1.8)
             }
         }
 
-        // 悬停预览：停在一颗星上，从闸到它的路先亮起来——点下去就是走这条路。
+        // 悬停预览：停在一颗星上，从闸到它的 3D 弧线先亮起来
         if let hovered = hoveredNode, running, let node = nodes.first(where: { $0.id == hovered }),
            !node.current, selectable[node.id] != nil {
-            context.stroke(quadPath(gateTop, g.point(node), bow: 0.12, pivot: g.center),
-                           with: .color(LP.accent.opacity(0.55)),
-                           style: StrokeStyle(lineWidth: 1.8, lineCap: .round, dash: [6, 5],
+            context.stroke(g.curve3D(from: g.gateTopWorld, to: g.worldPoint(node), liftY: 40, steps: 28),
+                           with: .color(LP.accent.opacity(0.60)),
+                           style: StrokeStyle(lineWidth: 1.9, lineCap: .round, dash: [6, 5],
                                               dashPhase: -CGFloat(clock * 20).truncatingRemainder(dividingBy: 11)))
         }
 
-        // 「跃」：星沿一条大弧从旧位跃到新位，拖着尾迹，落地连荡三圈。
+        // 「跃」：星沿大弧从旧位跃到新位，落地三连环
         if let leapAt, let leapFrom, star != nil {
             let age = now.timeIntervalSince(leapAt)
             if age >= 0, age < 0.9, !reduceMotion {
@@ -668,67 +904,42 @@ struct LPNetworkMap: View {
             }
         }
 
-        // 反应堆：这台 Mac 是核心。运行中两层弧反向旋转、呼吸光，接通头一秒高速旋转再稳下来；
-        // 待机时是一枚安静的核。点它就是总开关。
-        if running {
-            if !reduceMotion {
-                let spinUp = 1 + (1 - min(1, max(0, igniteP))) * 5
-                let spin = clock * 0.9 * spinUp
-                for (ring, width, speed) in [(10.5, 1.8, 1.0), (14.5, 1.1, -1.0)] {
-                    var rotor = Path()
-                    rotor.addArc(center: g.center, radius: ring,
-                                 startAngle: .degrees(spin * speed * 60), endAngle: .degrees(spin * speed * 60 + 290),
-                                 clockwise: speed < 0)
-                    context.stroke(rotor, with: .color(LP.accent.opacity(0.8)), lineWidth: width)
-                }
-            }
-            let breath = reduceMotion ? 22 : 22 + 5 * sin(clock * 2.6)
-            context.fill(circle(g.center, breath), with: .radialGradient(
-                Gradient(colors: [LP.accent.opacity(0.30), .clear]), center: g.center, startRadius: 0, endRadius: breath))
-        } else {
-            context.stroke(circle(g.center, 9), with: .color(ink.opacity(0.5)), lineWidth: 1.4)
-        }
-        context.fill(circle(g.center, 5.5), with: .color(ink.opacity(0.9)))
-
-        // 弯：路在这里断开——「改成什么」就弯在这里。
+        // 弯与直连星
         let bend = bendPoint(g, star: starPoint)
         context.fill(circle(bend, 8), with: .color(LP.paper))
         context.stroke(circle(bend, 5), with: .color(ink.opacity(0.8)), lineWidth: 1.8)
+        let directProj = g.project(g.directWorld)
+        context.fill(circle(directProj.point, CGFloat(4.2 * directProj.scale)),
+                     with: .color(running ? LP.mint : LP.mint.opacity(0.7)))
 
-        // 直连星。
-        context.fill(circle(g.direct, 4), with: .color(running ? LP.mint : LP.mint.opacity(0.7)))
-
-        // 局域网雷达：扫描时一条亮线高速扫掠、拖着渐隐的尾巴；扫到的设备连荡两圈涟漪再安顿下来。
-        let lanPoint = g.point(.lan)
-        if lanScanning, !reduceMotion {
-            let sweep = (clock / 0.6).truncatingRemainder(dividingBy: 1) * 360
-            var lead = Path()
-            lead.addArc(center: lanPoint, radius: 34, startAngle: .degrees(sweep - 3), endAngle: .degrees(sweep + 3), clockwise: false)
-            context.stroke(lead, with: .color(LP.mint.opacity(0.9)), lineWidth: 2.4)
-            for step in 1...5 {
-                var wedge = Path()
-                wedge.addArc(center: lanPoint, radius: 34,
-                             startAngle: .degrees(sweep - CGFloat(step) * 9), endAngle: .degrees(sweep - CGFloat(step) * 9 - 9),
-                             clockwise: true)
-                context.stroke(wedge, with: .color(LP.mint.opacity(0.42 * (1 - Double(step) / 5))), lineWidth: 2.2)
+        // 局域网雷达（仅当扫描中或有已发现设备时在近地卫星位出现）
+        if lanScanning || !lanDevices.isEmpty {
+            let lanPoint = g.point(.lan)
+            if lanScanning, !reduceMotion {
+                let sweep = (clock / 0.6).truncatingRemainder(dividingBy: 1) * 360
+                var lead = Path()
+                lead.addArc(center: lanPoint, radius: 34, startAngle: .degrees(sweep - 3), endAngle: .degrees(sweep + 3), clockwise: false)
+                context.stroke(lead, with: .color(LP.mint.opacity(0.9)), lineWidth: 2.4)
+                for step in 1...5 {
+                    var wedge = Path()
+                    wedge.addArc(center: lanPoint, radius: 34,
+                                 startAngle: .degrees(sweep - CGFloat(step) * 9), endAngle: .degrees(sweep - CGFloat(step) * 9 - 9),
+                                 clockwise: true)
+                    context.stroke(wedge, with: .color(LP.mint.opacity(0.42 * (1 - Double(step) / 5))), lineWidth: 2.2)
+                }
+                let ping = (clock / 0.6).truncatingRemainder(dividingBy: 1)
+                context.stroke(circle(lanPoint, 8 + 30 * ping), with: .color(LP.mint.opacity(0.35 * (1 - ping))), lineWidth: 1.4)
             }
-            let ping = (clock / 0.6).truncatingRemainder(dividingBy: 1)
-            context.stroke(circle(lanPoint, 8 + 30 * ping), with: .color(LP.mint.opacity(0.35 * (1 - ping))), lineWidth: 1.4)
-        }
-        for device in lanDevices {
-            guard let found = lanFoundAt[device.id] else { continue }
-            let age = now.timeIntervalSince(found)
-            guard age >= 0, age < 0.8, !reduceMotion else { continue }
-            let t = age / 0.8
-            context.stroke(circle(lanPoint, 8 + 26 * t), with: .color(LP.mint.opacity(0.6 * (1 - t))), lineWidth: 1.6)
-            if age < 0.4 {
-                let q = age / 0.4
-                context.stroke(circle(lanPoint, 6 + 14 * LPMapMath.easeOut(q)),
-                               with: .color(LP.mint.opacity(0.5 * (1 - q))), lineWidth: 1.2)
+            for device in lanDevices {
+                guard let found = lanFoundAt[device.id] else { continue }
+                let age = now.timeIntervalSince(found)
+                guard age >= 0, age < 0.8, !reduceMotion else { continue }
+                let t = age / 0.8
+                context.stroke(circle(lanPoint, 8 + 26 * t), with: .color(LP.mint.opacity(0.6 * (1 - t))), lineWidth: 1.6)
             }
         }
 
-        // 「办到了」的涟漪：命令栏每办完一件事，那个地方就荡一圈，眼睛跟着话音走。
+        // 「办到了」的涟漪
         for (key, at) in placePulse {
             guard let point = pulsePoint(key, g) else { continue }
             let age = now.timeIntervalSince(at)
@@ -739,70 +950,12 @@ struct LPNetworkMap: View {
             }
         }
 
-        // 出口：地区簇里的点；当前出口是星。近大远小，换场景时所有站拖着尾迹从旧位飞到新位。
-        var seen: [LPRegion: Int] = [:]
-        let counts = Dictionary(grouping: nodes, by: \.region).mapValues(\.count)
-        for (index, node) in nodes.enumerated() {
-            let destination = g.point(node)
-            var point = destination
-            var trailFrom: CGPoint?
-            if morphT < 1, let previous = cache.points[node.id] {
-                point = LPMapMath.lerp(previous, destination, morphT)
-                trailFrom = LPMapMath.lerp(previous, destination, max(0, morphT - 0.22))
-            }
-            let near = g.depth(node.angle)
-            let fade: Double = reduceMotion || settled ? 1 : min(1, max(0, (life - 0.2 - Double(index % 14) * 0.035) / 0.45))
-            let twinkle: Double = reduceMotion || !running ? 0 : 0.14 * sin(clock * 1.3 + Double(index) * 1.9)
-            if node.current {
-                let pulse: Double = reduceMotion ? 1 : 1 + 0.10 * sin(clock * 2.4)
-                let pop = reduceMotion ? 1 : 0.75 + 0.25 * Double(leapT)
-                if running {
-                    let glow = (22 + 18 * Double(min(1, max(0, igniteP)))) * pulse
-                    context.fill(circle(leapHome, glow), with: .radialGradient(
-                        Gradient(colors: [LP.accent.opacity(0.5), .clear]), center: leapHome, startRadius: 0, endRadius: glow))
-                    context.fill(circle(leapHome, 7 * pop), with: .color(LP.accent))
-                    context.stroke(circle(leapHome, 13 * pulse), with: .color(LP.accent.opacity(0.55)), lineWidth: 1.2)
-                } else {
-                    context.stroke(circle(leapHome, 7 * pop), with: .color(LP.accent.opacity(0.9)), lineWidth: 1.8)
-                    context.fill(circle(leapHome, 2.8), with: .color(LP.accent))
-                }
-                continue
-            }
-            let highlighted = hoveredNode == node.id
-            // 重排的尾迹：飞过去的那颗还带着一线残影。
-            if let trailFrom {
-                var trail = Path()
-                trail.move(to: trailFrom)
-                trail.addLine(to: point)
-                context.stroke(trail, with: .color(LP.text.opacity(0.22)),
-                               style: StrokeStyle(lineWidth: 1.4 * near, lineCap: .round))
-            }
-            context.fill(circle(point, (highlighted ? 4.6 : 3.4) * near),
-                         with: .color((highlighted ? LP.text : ink).opacity((highlighted ? 0.95 : 0.55 + twinkle) * fade)))
-            let order = seen[node.region, default: 0]
-            seen[node.region] = order + 1
-            let stride = labelStride(count: counts[node.region] ?? 1, radius: g.radius)
-            guard node.labelled && order % stride == 0 || highlighted else { continue }
-            let label = highlighted ? (latencies[node.id].map { "\(node.id) · \($0) ms" } ?? node.id) : node.id
-            // 名字写在点的外侧；贴近两端的点往左右写，免得挤到地区名。
-            var at = CGPoint(x: point.x, y: point.y - 9)
-            var anchor = UnitPoint.bottom
-            if node.region == .other {
-                at = CGPoint(x: point.x, y: point.y + 9)
-                anchor = .top
-            } else if node.angle < 50 {
-                at = CGPoint(x: point.x + 9, y: point.y)
-                anchor = .leading
-            } else if node.angle > 130 {
-                at = CGPoint(x: point.x - 9, y: point.y)
-                anchor = .trailing
-            }
-            text(context, label, at: at, anchor: anchor, size: 10.5 * near,
-                 weight: highlighted ? .semibold : .medium,
-                 color: (highlighted ? LP.text : LP.textSecondary).opacity(fade))
+        // 9. 前半出口节点（Z >= 0，画在前景）
+        for (index, node) in sortedNodes where g.project(g.worldPoint(node)).depth >= 0 {
+            drawNode(index, node)
         }
 
-        // 包。断开的那一瞬它们不消失，是散着淡出去的。
+        // 10. 3D 飞行的数据包（沿 3D 弧线穿行，带透视缩放）
         let packetFade = 1 - dimQ
         for packet in packets {
             let progress = now.timeIntervalSince(packet.start) / packet.duration
@@ -814,46 +967,53 @@ struct LPNetworkMap: View {
             case .blocked: color = LP.danger.opacity(0.95)
             }
             if packet.kind == .blocked, progress > 0.62 {
-                // 撞在上闸：一枚扩散后消散的红环。
                 let burst = (progress - 0.62) / 0.38
                 context.stroke(circle(gateTop, 5 + burst * 18), with: .color(color.opacity((1 - burst) * packetFade)), lineWidth: 1.8)
                 continue
             }
-            let point = position(packet, progress: progress, geometry: g, star: starPoint)
+            let proj = position3D(packet, progress: progress, geometry: g, starWorld: starWorld)
+            let s = CGFloat(proj.scale)
             for step in 1...4 {
                 let tail = progress - Double(step) * 0.022
                 if tail > 0 {
-                    context.fill(circle(position(packet, progress: tail, geometry: g, star: starPoint), 3.4 - Double(step) * 0.55),
-                                 with: .color(color.opacity((0.22 - Double(step) * 0.04) * packetFade)))
+                    let tp = position3D(packet, progress: tail, geometry: g, starWorld: starWorld)
+                    context.fill(circle(tp.point, CGFloat(3.4 - Double(step) * 0.55) * CGFloat(tp.scale)),
+                                 with: .color(color.opacity((0.22 - Double(step) * 0.04) * packetFade * tp.fog)))
                 }
             }
-            context.fill(circle(point, packet.kind == .blocked ? 3.8 : 3.4), with: .color(color.opacity(packetFade)))
+            context.fill(circle(proj.point, (packet.kind == .blocked ? 3.8 : 3.4) * s),
+                         with: .color(color.opacity(packetFade * proj.fog)))
         }
 
-        // 探针：问路框里有一个域名时，它的路亮起来，一枚空心的环沿路跑过去。
+        // 11. 探针
         if let probe {
-            let end = probePoint(probe, geometry: g, star: starPoint)
+            let endWorld = probeWorldPoint(probe, geometry: g, starWorld: starWorld)
+            let end = g.project(endWorld).point
             var path = Path()
-            path.move(to: g.center)
             switch probe.target {
             case .direct:
+                path.move(to: g.center)
                 path.addLine(to: g.gateBottom)
                 path.addLine(to: end)
             case .blocked:
+                path.move(to: g.center)
                 path.addLine(to: end)
             case .exit:
+                path.move(to: g.center)
                 path.addLine(to: gateTop)
-                path.addQuadCurve(to: end, control: LPMapMath.control(gateTop, end, bow: 0.12, pivot: g.center))
+                let arcPath = g.curve3D(from: g.gateTopWorld, to: endWorld, liftY: 42, steps: 24)
+                path.addPath(arcPath)
             }
             let color = probe.target == .blocked ? LP.danger : ink
-            context.stroke(path, with: .color(color.opacity(0.75)),
+            context.stroke(path, with: .color(color.opacity(0.78)),
                            style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 4]))
             if !reduceMotion {
                 let phase = (clock / 1.1).truncatingRemainder(dividingBy: 1)
                 for offset in [0.0, 0.5] {
                     let t = (phase + offset).truncatingRemainder(dividingBy: 1)
-                    context.stroke(circle(probePosition(probe, t, geometry: g, star: starPoint), 4.5),
-                                   with: .color(color.opacity(0.9 - t * 0.4)), lineWidth: 1.5)
+                    let pp = probePosition3D(probe, t, geometry: g, starWorld: starWorld)
+                    context.stroke(circle(pp.point, CGFloat(4.5 * pp.scale)),
+                                   with: .color(color.opacity((0.9 - t * 0.4) * pp.fog)), lineWidth: 1.5)
                 }
             }
             if probe.target == .blocked {
@@ -880,49 +1040,57 @@ struct LPNetworkMap: View {
         return max(1, Int((46 / spacing).rounded(.up)))
     }
 
-    /// 弯在主路上的位置：刚出闸不远的那一段，贴近判据环——不放弧中段，中段是地区名的地盘。
+    /// 弯在 3D 主路上的位置：刚出闸不远的那一段。
     private func bendPoint(_ g: LPMapGeometry, star: CGPoint) -> CGPoint {
-        LPMapMath.quad(g.gateTop, LPMapMath.control(g.gateTop, star, bow: 0.12, pivot: g.center), star, 0.22)
+        let starWorld = starNode.map { g.worldPoint($0) } ?? g.worldPoint(90)
+        return g.curvePoint3D(from: g.gateTopWorld, to: starWorld, liftY: 42, t: 0.24).point
     }
 
-    private func position(_ packet: LPPacket, progress: Double, geometry g: LPMapGeometry, star: CGPoint) -> CGPoint {
+    private func position3D(_ packet: LPPacket, progress: Double, geometry g: LPMapGeometry, starWorld: Vec3) -> Projected3D {
         let approachEnd = packet.kind == .blocked ? 0.62 : 0.40
-        let gate = packet.kind == .direct ? g.gateBottom : g.gateTop
+        let gateWorld = packet.kind == .direct ? g.gateBottomWorld : g.gateTopWorld
         if progress <= approachEnd {
-            return LPMapMath.lerp(g.center, gate, progress / approachEnd)
+            return g.project(Vec3.lerp(.zero, gateWorld, progress / approachEnd))
         }
         let rest = (progress - approachEnd) / (1 - approachEnd)
         switch packet.kind {
-        case .direct: return LPMapMath.lerp(gate, g.direct, rest)
-        case .blocked: return gate
+        case .direct:
+            return g.curvePoint3D(from: gateWorld, to: g.directWorld, liftY: -14, t: rest)
+        case .blocked:
+            return g.project(gateWorld)
         case .proxy:
-            return LPMapMath.quad(gate, LPMapMath.control(gate, star, bow: 0.12, pivot: g.center), star, rest)
+            return g.curvePoint3D(from: gateWorld, to: starWorld, liftY: 42, t: rest)
         }
     }
 
-    private func probePosition(_ probe: LPProbe, _ t: Double, geometry g: LPMapGeometry, star: CGPoint) -> CGPoint {
-        let end = probePoint(probe, geometry: g, star: star)
+    private func probePosition3D(_ probe: LPProbe, _ t: Double, geometry g: LPMapGeometry, starWorld: Vec3) -> Projected3D {
+        let endWorld = probeWorldPoint(probe, geometry: g, starWorld: starWorld)
         switch probe.target {
         case .direct:
-            if t < 0.4 { return LPMapMath.lerp(g.center, g.gateBottom, t / 0.4) }
-            return LPMapMath.lerp(g.gateBottom, end, (t - 0.4) / 0.6)
+            if t < 0.4 { return g.project(Vec3.lerp(.zero, g.gateBottomWorld, t / 0.4)) }
+            return g.curvePoint3D(from: g.gateBottomWorld, to: endWorld, liftY: -14, t: (t - 0.4) / 0.6)
         case .blocked:
-            return LPMapMath.lerp(g.center, g.gateTop, t)
+            return g.project(Vec3.lerp(.zero, g.gateTopWorld, t))
         case .exit:
-            if t < 0.4 { return LPMapMath.lerp(g.center, g.gateTop, t / 0.4) }
-            return LPMapMath.quad(g.gateTop, LPMapMath.control(g.gateTop, end, bow: 0.12, pivot: g.center), end, (t - 0.4) / 0.6)
+            if t < 0.4 { return g.project(Vec3.lerp(.zero, g.gateTopWorld, t / 0.4)) }
+            return g.curvePoint3D(from: g.gateTopWorld, to: endWorld, liftY: 42, t: (t - 0.4) / 0.6)
+        }
+    }
+
+    private func probeWorldPoint(_ probe: LPProbe, geometry g: LPMapGeometry, starWorld: Vec3) -> Vec3 {
+        switch probe.target {
+        case .direct: return g.directWorld
+        case .blocked: return g.gateTopWorld
+        case .exit:
+            if let node = probe.node, let placed = worldNodes.first(where: { $0.id == node }) { return g.worldPoint(placed) }
+            return starWorld
         }
     }
 
     /// 探针的终点：直连星、上闸，或判定点名的那颗出口——没点名就是当前出口。
     private func probePoint(_ probe: LPProbe, geometry g: LPMapGeometry, star: CGPoint) -> CGPoint {
-        switch probe.target {
-        case .direct: return g.direct
-        case .blocked: return g.gateTop
-        case .exit:
-            if let node = probe.node, let placed = worldNodes.first(where: { $0.id == node }) { return g.point(placed) }
-            return star
-        }
+        let starWorld = starNode.map { g.worldPoint($0) } ?? g.worldPoint(90)
+        return g.project(probeWorldPoint(probe, geometry: g, starWorld: starWorld)).point
     }
 
     // MARK: 喂数据（与舞台同一模式）
@@ -1271,17 +1439,13 @@ struct LPNetworkMap: View {
         }
     }
 
-    /// 星的大字：出口名 + 地区与延迟。写在弧的外侧，底下垫一层纸，引线从它后面过。
+    /// 星的大字：出口名 + 地区与延迟。悬在当前 3D 出口星正上方。
     private func heroLabel(_ g: LPMapGeometry) -> some View {
         let node = starNode
         let star = starPoint(g)
-        // 抬得比邻居的名字高出一截：弧上别的名字写在点上方 8pt，大字从 40pt 外开始。
-        let ring = node?.region == .other ? g.otherRing : (node?.radius ?? 1)
-        let radial = g.point(node?.angle ?? 90, ring + 62 / g.radius)
-        // 「其他」那一簇被挪过位置，大字跟着星走，不跟着方位角。
-        let out = CGPoint(x: node?.region == .other ? star.x : radial.x, y: radial.y)
-        let left = 16 + g.railWidth + 118
-        let x = min(max(out.x, left), max(left, g.size.width - 118))
+        let clampedY = max(56, star.y - 42)
+        let left = g.size.width < 920 ? (16 + g.railWidth + 118) : 132
+        let x = min(max(star.x, left), max(left, g.size.width - 132))
         let title: String
         let detail: String
         if exitIsDirect {
@@ -1298,7 +1462,7 @@ struct LPNetworkMap: View {
             detail = parts.joined(separator: " · ")
         } else {
             title = "还没有出口"
-            detail = names.isEmpty ? "导入一份配置，出口会落在世界弧上" : "连上之后，每个请求走哪条路都从这里经过。"
+            detail = names.isEmpty ? "导入一份配置，出口会落在 3D 星轨上" : "连上之后，每个请求走哪条路都从这里经过。"
         }
         return Button { depart(.profiles, from: star, in: g.size) } label: {
             VStack(spacing: 1) {
@@ -1320,7 +1484,7 @@ struct LPNetworkMap: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .position(x: x, y: out.y)
+        .position(x: x, y: clampedY)
         .help("当前出口 · 点开看线路与订阅")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("当前出口")
@@ -1372,8 +1536,8 @@ struct LPNetworkMap: View {
 
     /// 判据环：环沿上贴着的名字就是「怎么判」的入口。
     private func judgeLabel(_ g: LPMapGeometry) -> some View {
-        let anchor = g.point(135, (g.shell + 8) / g.radius)
-        return Button { depart(.rules, from: g.point(135, g.shell / g.radius), in: g.size) } label: {
+        let anchor = g.project(g.judgeOrbit.point(degrees: 150)).point
+        return Button { depart(.rules, from: anchor, in: g.size) } label: {
             VStack(alignment: .trailing, spacing: 1) {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.triangle.branch")
@@ -1390,7 +1554,7 @@ struct LPNetworkMap: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(LPHoverLabelStyle())
-        .position(x: anchor.x - 66, y: anchor.y)
+        .position(x: anchor.x - 74, y: anchor.y)
         .help("打开「怎么判」")
         .accessibilityLabel("判据，\(judgeTitle)，\(engine.ruleCount) 条规则，打开怎么判")
     }
@@ -1429,58 +1593,92 @@ struct LPNetworkMap: View {
             .allowsHitTesting(false)
     }
 
-    // MARK: 地方
+    // MARK: 3D 活跃卫星 + 边角浮舱
+    //
+    // 不再把未绑定的「回家 / 公司 / NAS / 书签 / 工具」硬塞在星图中央当二维占位圆：
+    // 只有真正已启用 / 已绑定 / 正在扫描的通路才会化为 3D 卫星绕行核心；
+    // 工具、书签与未配置入口收进右侧边角浮舱，把舞台全部还给 3D 星轨。
 
-    @ViewBuilder private func places(_ g: LPMapGeometry) -> some View {
-        let company = g.point(.company)
-        LPObservedPlace(model: app.company, place: .company, tint: LP.amber,
-                        active: { $0.active != nil },
-                        status: { $0.active.map { "已启用 · \($0.name)" } ?? "未配置" }) {
-            depart(.company, from: company, in: g.size)
-        }
-        .frame(width: 136)
-        .scaleEffect(g.depth(LPPlace.company.angle), anchor: .center)
-        .position(x: company.x, y: company.y + 19)
-
-        let home = g.point(.home)
-        LPObservedPlace(model: app.home, place: .home, tint: LP.mint,
-                        active: { $0.saved != nil },
-                        status: { $0.saved.map { "已绑定 · \($0.peerName)" } ?? "未绑定" }) {
-            depart(.home, from: home, in: g.size)
-        }
-        .frame(width: 136)
-        .scaleEffect(g.depth(LPPlace.home.angle), anchor: .center)
-        .position(x: home.x, y: home.y + 19)
-
-        let lan = g.point(.lan)
-        lanOrbit(lan)
-        LPPlaceButton(place: .lan, tint: LP.text, status: lanStatus, active: !lanDevices.isEmpty) {
-            depart(.nas, from: lan, in: g.size)
-        }
-        .frame(width: 120)
-        .scaleEffect(g.depth(LPPlace.lan.angle), anchor: .center)
-        .position(x: lan.x, y: lan.y + 19)
-        .onHover { value in LPMotion.run(LPMotion.quick) { lanHovering = value } }
-        if lanHovering || lanScanning {
-            scanChip(lan)
+    @ViewBuilder private func activeSatellites(_ g: LPMapGeometry) -> some View {
+        LPObservedActiveSatellites(company: app.company, home: app.home, g: g) { section, pt in
+            depart(section, from: pt, in: g.size)
         }
 
-        let marks = g.point(.bookmarks)
-        LPPlaceButton(place: .bookmarks, tint: LP.accent, status: bookmarks.items.isEmpty ? "还没有" : "\(bookmarks.items.count) 个",
-                      active: !bookmarks.items.isEmpty) {
-            app.showBookmarks = true
+        if lanScanning || !lanDevices.isEmpty {
+            let proj = g.project(g.worldPoint(.lan))
+            lanOrbit(proj.point)
+            LPPlaceButton(place: .lan, tint: LP.mint, status: lanStatus, active: !lanDevices.isEmpty) {
+                depart(.nas, from: proj.point, in: g.size)
+            }
+            .frame(width: 120)
+            .scaleEffect(CGFloat(proj.scale), anchor: .center)
+            .opacity(proj.fog)
+            .position(x: proj.point.x, y: proj.point.y + 14)
+            .onHover { value in LPMotion.run(LPMotion.quick) { lanHovering = value } }
+            if lanHovering || lanScanning {
+                scanChip(proj.point)
+            }
         }
-        .frame(width: 120)
-        .scaleEffect(g.depth(LPPlace.bookmarks.angle), anchor: .center)
-        .position(x: marks.x, y: marks.y + 19)
+    }
 
-        let tools = g.point(.tools)
-        LPPlaceButton(place: .tools, tint: LP.text, status: toolsOpen ? "选一件" : "\(toolItems(g).count) 件", active: false) {
-            toggleTools()
+    /// 右侧边角浮舱：工具、书签、融合/NAS 快捷入口与视角复位。
+    /// 它们不再挤占中央 3D 舞台，但一步可达。
+    private func dockBar(_ g: LPMapGeometry) -> some View {
+        let origin = dockOrigin(g)
+        return VStack(spacing: 6) {
+            dockButton(icon: "wrench.and.screwdriver", label: "工具", active: toolsOpen,
+                       help: "工具舱（服务器 / 抓包 / 排障 / 内核能力 / 设置）") {
+                toggleTools()
+            }
+            dockButton(icon: "bookmark", label: bookmarks.items.isEmpty ? "书签" : "\(bookmarks.items.count)",
+                       active: !bookmarks.items.isEmpty, help: "常用网站") {
+                app.showBookmarks = true
+            }
+            dockButton(icon: "externaldrive.connected.to.line.below", label: lanScanning ? "扫描中" : "NAS",
+                       active: lanScanning || !lanDevices.isEmpty, help: "扫描局域网 NAS（双击进入 NAS 页）") {
+                if lanDevices.isEmpty && !lanScanning { scanLAN() } else { depart(.nas, from: origin, in: g.size) }
+            }
+            dockButton(icon: "arrow.triangle.merge", label: "融合",
+                       active: app.company.active != nil || app.home.saved != nil, help: "融合星球（公司内网 / 回家 / NAS）") {
+                depart(.fuse, from: origin, in: g.size)
+            }
+            if abs(dragYaw) > 0.02 || abs(dragPitch) > 0.02 {
+                dockButton(icon: "view.3d", label: "复位", active: true, help: "重置 3D 视角（也可双击空白处）") {
+                    LPMotion.run(LPMotion.spring) { dragYaw = 0; dragPitch = 0 }
+                }
+            }
         }
-        .frame(width: 120)
-        .scaleEffect(g.depth(LPPlace.tools.angle), anchor: .center)
-        .position(x: tools.x, y: tools.y + 19)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 6)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LP.sheet.opacity(0.86)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(LP.line, lineWidth: 1))
+        .position(origin)
+    }
+
+    private func dockOrigin(_ g: LPMapGeometry) -> CGPoint {
+        CGPoint(x: g.size.width - 38, y: g.size.height * 0.46)
+    }
+
+    private func dockButton(icon: String, label: String, active: Bool, help: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(active ? LP.accent : LP.textSecondary)
+                Text(label)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(active ? LP.text : LP.textTertiary)
+                    .lineLimit(1)
+            }
+            .frame(width: 42, height: 38)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(active ? LP.accent.opacity(0.10) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private var lanStatus: String {
@@ -1550,23 +1748,17 @@ struct LPNetworkMap: View {
         app.showToast(running ? "已复制终端代理环境命令" : "已复制；使用前请先启动网络服务", kind: .info)
     }
 
-    /// 工具的卫星：点一下「工具」，几件工具从它右边一列展开，各连一条短线。
+    /// 工具的卫星：从右侧浮舱向左展开一列，不再跑到屏幕外面去。
     private func toolSatellites(_ g: LPMapGeometry) -> some View {
-        let origin = g.point(.tools)
+        let origin = dockOrigin(g)
         let items = toolItems(g)
-        let iconOnly = g.size.width < 860
-        let width: CGFloat = iconOnly ? 26 : 120
+        let width: CGFloat = 122
         return ForEach(Array(items.enumerated()), id: \.offset) { index, item in
             let y = origin.y + (Double(index) - Double(items.count - 1) / 2) * 28
-            Rectangle()
-                .fill(LP.line)
-                .frame(width: 42, height: 1)
-                .position(x: origin.x + 17 + 21, y: y)
-                .allowsHitTesting(false)
-            toolChip(item, iconOnly: iconOnly)
-                .frame(width: width, height: 26, alignment: iconOnly ? .center : .leading)
-                .position(x: origin.x + 60 + width / 2, y: y)
-                .transition(.scale(scale: 0.7).combined(with: .opacity))
+            toolChip(item, iconOnly: false)
+                .frame(width: width, height: 26, alignment: .trailing)
+                .position(x: origin.x - 36 - width / 2, y: y)
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
     }
 
@@ -1884,7 +2076,9 @@ struct LPNetworkMap: View {
                     rate("arrow.down", status.rates.downText)
                     rate("arrow.up", status.rates.upText)
                     if g.size.width >= 860 {
-                        Text("拦截 \(status.blocked)")
+                        Text(status.inspected > 0
+                             ? "大气层过滤 \(status.filteredRateText)（\(status.blocked)/\(status.inspected)）"
+                             : "拦截 \(status.blocked)")
                             .font(.system(size: 11))
                             .monospacedDigit()
                             .foregroundStyle(LP.textTertiary)
@@ -1988,17 +2182,36 @@ private struct LPPlaceButton: View {
     }
 }
 
-/// 状态来自另一个可观察对象的地方（公司内网、回家）：只有它在变，地图其余部分不跟着重画。
-private struct LPObservedPlace<Model: ObservableObject>: View {
-    @ObservedObject var model: Model
-    let place: LPPlace
-    let tint: Color
-    let active: (Model) -> Bool
-    let status: (Model) -> String
-    let action: () -> Void
+/// 订阅公司内网与回家两个可观察对象：只有真实启用 / 绑定时，才在 3D 近地轨道浮现卫星，
+/// 未绑定时零占位，且状态变化立刻触发出现 / 消失而不拖累整张画布重绘。
+private struct LPObservedActiveSatellites: View {
+    @ObservedObject var company: CompanyAccess
+    @ObservedObject var home: HomeConnections
+    let g: LPMapGeometry
+    let onDepart: (AppModel.Section, CGPoint) -> Void
 
     var body: some View {
-        LPPlaceButton(place: place, tint: tint, status: status(model), active: active(model), action: action)
+        if let activeCompany = company.active {
+            let proj = g.project(g.worldPoint(.company))
+            LPPlaceButton(place: .company, tint: LP.amber, status: activeCompany.name, active: true) {
+                onDepart(.company, proj.point)
+            }
+            .frame(width: 120)
+            .scaleEffect(CGFloat(proj.scale), anchor: .center)
+            .opacity(proj.fog)
+            .position(x: proj.point.x, y: proj.point.y + 14)
+        }
+
+        if let savedHome = home.saved {
+            let proj = g.project(g.worldPoint(.home))
+            LPPlaceButton(place: .home, tint: LP.mint, status: savedHome.peerName, active: true) {
+                onDepart(.home, proj.point)
+            }
+            .frame(width: 120)
+            .scaleEffect(CGFloat(proj.scale), anchor: .center)
+            .opacity(proj.fog)
+            .position(x: proj.point.x, y: proj.point.y + 14)
+        }
     }
 }
 

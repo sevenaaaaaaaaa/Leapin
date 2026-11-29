@@ -239,6 +239,8 @@ public struct ResidentStatus: Sendable, Equatable {
     public var exitGroup: String?
     public var rates: ResidentRates
     public var blocked: Int
+    /// 经过系统代理/净化层判定的总访问数（放行 + 拦截）。
+    public var inspected: Int
     /// 拦截按净化分类的累计数（"广告" / "追踪" / "遥测" / "攻击" / 自定义 / "其它拦截"）。
     public var blockedByCategory: [String: Int]
     public var connections: Int
@@ -246,25 +248,44 @@ public struct ResidentStatus: Sendable, Equatable {
     public var issues: [ResidentIssue]
     public var recent: [ResidentFlowBrief]
 
+    /// 洁净放行次数。
+    public var allowed: Int { max(0, inspected - blocked) }
+
+    /// 真实过滤占比（0…1）：大气层拦下的广告/追踪/侵害占全部经过流量的比例。
+    public var filteredRate: Double {
+        guard inspected > 0 else { return 0 }
+        return min(1, max(0, Double(blocked) / Double(inspected)))
+    }
+
+    /// 供界面展示的过滤占比文本。没有访问时诚实写 "—"，不编造百分比。
+    public var filteredRateText: String {
+        guard inspected > 0 else { return "—" }
+        if blocked == 0 { return "0%" }
+        let pct = filteredRate * 100
+        if pct < 1 { return "<1%" }
+        return "\(Int(pct.rounded()))%"
+    }
+
     /// 「异常」块唯一的渲染条件：没有错误也没有降级时它不出现，而不是出现一个空块。
     public var needsAttention: Bool { !issues.isEmpty }
 
     public init(tone: ResidentTone, title: String, subtitle: String, stateLabel: String,
                 profileName: String, exit: String?, exitGroup: String? = nil, rates: ResidentRates,
-                blocked: Int, blockedByCategory: [String: Int] = [:], connections: Int,
+                blocked: Int, inspected: Int = 0, blockedByCategory: [String: Int] = [:], connections: Int,
                 coverage: ResidentCoverage, issues: [ResidentIssue],
                 recent: [ResidentFlowBrief]) {
         self.tone = tone; self.title = title; self.subtitle = subtitle
         self.stateLabel = stateLabel; self.profileName = profileName; self.exit = exit
         self.exitGroup = exitGroup
-        self.rates = rates; self.blocked = blocked; self.blockedByCategory = blockedByCategory
+        self.rates = rates; self.blocked = blocked; self.inspected = inspected
+        self.blockedByCategory = blockedByCategory
         self.connections = connections
         self.coverage = coverage; self.issues = issues; self.recent = recent
     }
 
     public static let empty = ResidentStatus(tone: .idle, title: "", subtitle: "", stateLabel: "",
                                              profileName: "", exit: nil, rates: .zero, blocked: 0,
-                                             connections: 0, coverage: ResidentCoverage(),
+                                             inspected: 0, connections: 0, coverage: ResidentCoverage(),
                                              issues: [], recent: [])
 
     /// 纯函数：输入 + 已算好的速率 → 常驻层要显示的那一份。
@@ -327,10 +348,14 @@ public struct ResidentStatus: Sendable, Equatable {
             ? "\(input.profileName) · \(exitPath ?? "没有可切换的节点")"
             : input.profileName
 
+        let inspected = input.stats.inspected > 0
+            ? max(input.stats.inspected, input.stats.blocked)
+            : max(input.stats.connections + input.stats.blocked, input.stats.blocked)
         return ResidentStatus(tone: tone, title: title, subtitle: subtitle,
                               stateLabel: input.state.label,
                               profileName: input.profileName, exit: input.exit,
                               exitGroup: input.exitGroup, rates: rates, blocked: input.stats.blocked,
+                              inspected: inspected,
                               blockedByCategory: input.stats.blockedByCategory,
                               connections: input.activeConnections,
                               coverage: input.coverage, issues: issues,
