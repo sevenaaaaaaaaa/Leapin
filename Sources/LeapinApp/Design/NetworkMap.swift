@@ -53,8 +53,8 @@ enum LPPlace: String, Identifiable, CaseIterable {
     var distance: CGFloat {
         switch self {
         case .company, .tools: return 0.98
-        case .home: return 0.80
-        case .lan, .bookmarks: return 0.58
+        case .home: return 0.72
+        case .lan, .bookmarks: return 0.48
         }
     }
 }
@@ -71,7 +71,7 @@ struct LPMapGeometry {
     let shell: CGFloat
     /// 场景导轨（左上角）占多宽。
     let railWidth: CGFloat
-    /// 「其他」那一簇离中心多远。够高就升到轨道的正上方；高度不够时贴着轨道上沿。
+    /// 「其他」那一簇离中心多远（外层轨道）。够高就画满外圈；高度不够时贴着轨道上沿。
     let otherRing: CGFloat
     /// 轨道的纵向压扁比。
     static let squash: CGFloat = 0.62
@@ -102,20 +102,10 @@ struct LPMapGeometry {
         CGFloat(1.04 - 0.26 * sin(angle * .pi / 180))
     }
 
-    /// 「其他」那一簇的中心。够高时就在轨道的正上方，离场景导轨远一点；
-    /// 和出口的大字挤在同一条带上时，往右让到大字外头。
-    var otherCenterX: CGFloat {
-        let spread: CGFloat = 84
-        let clearOfRail = 16 + railWidth + 24 + spread
-        guard otherRing < LPRegion.other.ring else { return max(center.x, clearOfRail) }
-        return max(center.x + 118 + 12 + spread, clearOfRail)
-    }
-
+    /// 「其他」簇走自己的外层轨道，从地图中心画一整圈——星不再吊在半空。
     func point(_ node: LPWorldNode) -> CGPoint {
         let ring = node.region == .other ? otherRing : node.radius
-        let point = self.point(node.angle, ring)
-        guard node.region == .other else { return point }
-        return CGPoint(x: point.x - center.x + otherCenterX, y: point.y)
+        return self.point(node.angle, ring)
     }
 
     func point(_ place: LPPlace) -> CGPoint { point(place.angle, place.distance) }
@@ -131,7 +121,7 @@ struct LPMapGeometry {
     var gateTop: CGPoint { point(90, shell / radius) }
     var gateBottom: CGPoint { point(270, shell / radius) }
     /// 直连星：判据环的正下方，离这台 Mac 最近的一站。
-    var direct: CGPoint { point(270, 0.52) }
+    var direct: CGPoint { point(270, 0.48) }
 }
 
 enum LPMapMath {
@@ -525,9 +515,13 @@ struct LPNetworkMap: View {
                  weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.6)
         }
         if nodes.contains(where: { $0.region == .other }) {
+            // 外层轨道：一整圈更淡的椭圆。「其他」簇的星住在它上面，不再是无依的悬浮点。
+            context.stroke(g.ellipse(g.radius * g.otherRing), with: .color(ink.opacity(0.07)), lineWidth: 1)
+            context.stroke(g.ellipse(g.radius * g.otherRing), with: .color(ink.opacity(0.22)),
+                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [0.1, 6]))
             text(context, LPRegion.other.title,
-                 at: CGPoint(x: g.otherCenterX, y: g.point(90, g.otherRing).y - (g.otherRing < LPRegion.other.ring ? 28 : 22)),
-                 size: 12, weight: .semibold, color: LP.textTertiary.opacity(enter), tracking: 1.6)
+                 at: g.point(90, g.otherRing + 0.14), size: 12, weight: .semibold,
+                 color: LP.textTertiary.opacity(enter), tracking: 1.6)
         }
 
         // 判据环：透视椭圆的玻璃环 + 两道闸。接通那一刻虚线高速转起来再稳住。
@@ -886,9 +880,9 @@ struct LPNetworkMap: View {
         return max(1, Int((46 / spacing).rounded(.up)))
     }
 
-    /// 弯在主路上的位置：刚出判据环的那一段。不放正中——正中会落进出口簇的名字里。
+    /// 弯在主路上的位置：刚出闸不远的那一段，贴近判据环——不放弧中段，中段是地区名的地盘。
     private func bendPoint(_ g: LPMapGeometry, star: CGPoint) -> CGPoint {
-        LPMapMath.quad(g.gateTop, LPMapMath.control(g.gateTop, star, bow: 0.12, pivot: g.center), star, 0.33)
+        LPMapMath.quad(g.gateTop, LPMapMath.control(g.gateTop, star, bow: 0.12, pivot: g.center), star, 0.22)
     }
 
     private func position(_ packet: LPPacket, progress: Double, geometry g: LPMapGeometry, star: CGPoint) -> CGPoint {
@@ -1376,9 +1370,9 @@ struct LPNetworkMap: View {
         return "尚未接管"
     }
 
-    /// 判据环：环上贴着的名字就是「怎么判」的入口。
+    /// 判据环：环沿上贴着的名字就是「怎么判」的入口。
     private func judgeLabel(_ g: LPMapGeometry) -> some View {
-        let anchor = g.point(135, (g.shell + 14) / g.radius)
+        let anchor = g.point(135, (g.shell + 8) / g.radius)
         return Button { depart(.rules, from: g.point(135, g.shell / g.radius), in: g.size) } label: {
             VStack(alignment: .trailing, spacing: 1) {
                 HStack(spacing: 4) {
@@ -1392,11 +1386,11 @@ struct LPNetworkMap: View {
                     .foregroundStyle(LP.textTertiary)
             }
             .foregroundStyle(LP.text)
-            .frame(width: 150, height: 34, alignment: .trailing)
+            .frame(width: 132, height: 34, alignment: .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(LPHoverLabelStyle())
-        .position(x: anchor.x - 76, y: anchor.y)
+        .position(x: anchor.x - 66, y: anchor.y)
         .help("打开「怎么判」")
         .accessibilityLabel("判据，\(judgeTitle)，\(engine.ruleCount) 条规则，打开怎么判")
     }
@@ -1406,7 +1400,7 @@ struct LPNetworkMap: View {
         let bend = bendPoint(g, star: starPoint(g))
         // 名字写在弯的靠中心那一侧：那一半是空的。
         let onRight = bend.x < g.center.x
-        let width: CGFloat = 150
+        let width: CGFloat = 132
         return Button { depart(.rewrite, from: bend, in: g.size) } label: {
             VStack(alignment: onRight ? .leading : .trailing, spacing: 1) {
                 Text("改成什么")
@@ -1439,7 +1433,6 @@ struct LPNetworkMap: View {
 
     @ViewBuilder private func places(_ g: LPMapGeometry) -> some View {
         let company = g.point(.company)
-        companyWall(company)
         LPObservedPlace(model: app.company, place: .company, tint: LP.amber,
                         active: { $0.active != nil },
                         status: { $0.active.map { "已启用 · \($0.name)" } ?? "未配置" }) {
@@ -1488,19 +1481,6 @@ struct LPNetworkMap: View {
         .frame(width: 120)
         .scaleEffect(g.depth(LPPlace.tools.angle), anchor: .center)
         .position(x: tools.x, y: tools.y + 19)
-    }
-
-    /// 公司内网的墙：一圈虚线，朝着中心那一侧留一道口子。
-    private func companyWall(_ point: CGPoint) -> some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .strokeBorder(LP.text.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            .frame(width: 124, height: 68)
-            .overlay(alignment: .trailing) {
-                // 口子正对图标那一行：墙的中心比图标低 14pt，所以要往上挪。
-                Rectangle().fill(LP.paper).frame(width: 3, height: 14).offset(x: 1, y: -14)
-            }
-            .position(x: point.x, y: point.y + 14)
-            .allowsHitTesting(false)
     }
 
     private var lanStatus: String {
@@ -1601,43 +1581,24 @@ struct LPNetworkMap: View {
 
     // MARK: 场景导轨
 
-    /// 六个场景是一条导轨（模式选择器的读感），不是六颗胶囊：当前场景实心墨底，
-    /// 绑过配置的是实心点，没绑的是空心圈——看一眼就知道哪几站能走。
+    /// 场景导轨：六段模式选择浮在空间里，没有表单框、没有说明行——选中态自己会说话。
     private func sceneRail(_ g: LPMapGeometry) -> some View {
         let all = Array(NetworkScene.allCases)
-        let caption = g.size.width >= 860
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                LPLabel("场景")
-                Spacer()
-                if let activeScene {
-                    Button("调整当前场景") { app.sceneToConfigure = activeScene }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 12))
-                        .foregroundStyle(LP.textSecondary)
-                }
-            }
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 0) {
                 ForEach(Array(all.enumerated()), id: \.offset) { offset, scene in
                     sceneSegment(scene)
                     if offset < all.count - 1,
                        activeScene != scene, offset + 1 < all.count, activeScene != all[offset + 1] {
-                        Rectangle().fill(LP.line).frame(width: 1, height: 18)
+                        Rectangle().fill(LP.line).frame(width: 1, height: 16)
                     }
                 }
             }
-            // 不加表单感的底框：模式选择就浮在空间里。
             // 切场景时，实心墨底从一段滑到另一段。
             .lpAnimation(LPMotion.spring, value: activeScene)
-            if caption {
-                Text(sceneCaption)
-                    .font(.system(size: 12))
-                    .foregroundStyle(LP.textTertiary)
-                    .lineLimit(1)
-            }
         }
-        .frame(width: g.railWidth, height: caption ? 100 : 72, alignment: .topLeading)
-        .position(x: 16 + g.railWidth / 2, y: 12 + (caption ? 50 : 36))
+        .frame(width: g.railWidth, alignment: .leading)
+        .position(x: 16 + g.railWidth / 2, y: 20)
     }
 
     private func sceneSegment(_ scene: NetworkScene) -> some View {
@@ -1674,17 +1635,6 @@ struct LPNetworkMap: View {
         .help(boundName.map { "\(scene.detail)\n绑定：\($0)" } ?? "\(scene.detail)\n还没绑定配置，点了先选一份")
         .accessibilityLabel("\(scene.title)，\(bound ? "切换场景" : "未绑定方案")")
         .accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private var sceneCaption: String {
-        guard let activeScene else {
-            return "点一个场景就切过去；还没绑配置的，会先让你选一份。"
-        }
-        if let id = scenes.profileID(for: activeScene),
-           let name = app.engine.profiles.first(where: { $0.id == id })?.name {
-            return running ? "使用中：\(activeScene.title) · \(name)" : "已选择：\(activeScene.title) · 连接后使用 \(name)"
-        }
-        return "使用中：\(activeScene.title)"
     }
 
     // MARK: 最近决策
