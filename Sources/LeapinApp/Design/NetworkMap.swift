@@ -191,6 +191,13 @@ private struct LPProbe: Equatable {
     let node: String?
 }
 
+/// 「一点就办到」：命令栏能听懂的事。域名之外，家、内网、广告、Agent、接管、全通都是一句话。
+/// 这就是 Leapin 名字的含义——很多时候只要一点，所有问题都解决。
+private enum LeapIntent {
+    case allPass, takeover, home, company, adblock, agent
+    case url(SiteTarget)
+}
+
 @MainActor
 struct LPNetworkMap: View {
     @ObservedObject var scenes: NetworkScenes
@@ -231,6 +238,8 @@ struct LPNetworkMap: View {
     @State private var hoveredNode: String?
     /// 鼠标在图上的位置：星尘的视差由它推，空间跟着你的手轻轻偏。
     @State private var mouse: CGPoint?
+    /// 每个地方被「办到」的那一刻：图上荡一圈涟漪，眼睛跟着话音走。
+    @State private var placePulse: [String: Date] = [:]
     /// 「问路」框里的字。边打边画，回车才去「为什么」。
     @State private var ask = ""
     @State private var probe: LPProbe?
@@ -313,7 +322,7 @@ struct LPNetworkMap: View {
                 }
             }
             // 走过去：镜头从点中的那个地方推近，再进页面。
-            .scaleEffect(departing == nil ? 1 : 1.7, anchor: departing ?? .center)
+            .scaleEffect(departing == nil ? 1 : 2.0, anchor: departing ?? .center)
             .opacity(departing == nil ? 1 : 0)
             .lpAnimation(LPMotion.emphasized, value: departing)
         }
@@ -371,6 +380,7 @@ struct LPNetworkMap: View {
             if let at = moment, now.timeIntervalSince(at) < span { return true }
         }
         if lanFoundAt.values.contains(where: { now.timeIntervalSince($0) < 0.9 }) { return true }
+        if placePulse.values.contains(where: { now.timeIntervalSince($0) < 0.9 }) { return true }
         return !effectSettled
     }
 
@@ -699,6 +709,17 @@ struct LPNetworkMap: View {
             }
         }
 
+        // 「办到了」的涟漪：命令栏每办完一件事，那个地方就荡一圈，眼睛跟着话音走。
+        for (key, at) in placePulse {
+            guard let point = pulsePoint(key, g) else { continue }
+            let age = now.timeIntervalSince(at)
+            if age >= 0, age < 0.7 {
+                let t = age / 0.7
+                context.stroke(circle(point, 12 + 30 * LPMapMath.easeOut(t)),
+                               with: .color(LP.accent.opacity(0.6 * (1 - t))), lineWidth: 2)
+            }
+        }
+
         // 出口：地区簇里的点；当前出口是星。近大远小，换场景时所有站拖着尾迹从旧位飞到新位。
         var seen: [LPRegion: Int] = [:]
         let counts = Dictionary(grouping: nodes, by: \.region).mapValues(\.count)
@@ -972,6 +993,154 @@ struct LPNetworkMap: View {
         default:
             return LPProbe(host: site.host, policy: policy, target: .exit, node: names.contains(policy) ? policy : nil)
         }
+    }
+
+    /// 意图识别：一句话里先找「要办的事」，找不到再看是不是域名。
+    private func resolveIntent(_ raw: String) -> LeapIntent? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let t = text.lowercased()
+        if t.contains("全") && (t.contains("通") || t.contains("开")) || t.contains("all") { return .allPass }
+        if t.contains("内网") || t.contains("公司") { return .company }
+        if t.contains("家") || t.contains("nas") { return .home }
+        if t.contains("广告") { return .adblock }
+        if t.contains("agent") || t.contains("gemini") || t.contains("claude") || t.contains("dia")
+            || t == "ai" || t.hasPrefix("ai ") || t.contains("ai加速") { return .agent }
+        if t.contains("接管") || t.contains("外网") || t.contains("代理") || t.contains("连接") || t.contains("启动") { return .takeover }
+        return SiteTarget(text).map { .url($0) }
+    }
+
+    private func pulse(_ place: LPPlace) {
+        placePulse[place.rawValue] = Date()
+        bumpEffect()
+    }
+
+    private func pulseBend() {
+        placePulse["bend"] = Date()
+        bumpEffect()
+    }
+
+    private func pulsePoint(_ key: String, _ g: LPMapGeometry) -> CGPoint? {
+        if key == "bend" { return bendPoint(g, star: starPoint(g)) }
+        return LPPlace(rawValue: key).map { g.point($0) }
+    }
+
+    /// 把一句话办成事实。办到的在图上荡涟漪，办不到的告诉你去哪补配置——绝不假装办到了。
+    private func run(_ intent: LeapIntent, geometry g: LPMapGeometry) {
+        switch intent {
+        case .takeover:
+            if connected { Task { await app.pauseNetwork() } } else { app.connectNetwork() }
+        case .home:
+            pulse(.home)
+            if app.home.saved != nil {
+                Task {
+                    await app.home.reconnect()
+                    if app.home.failed {
+                        app.showToast(app.home.message ?? "回家没有连上", kind: .error)
+                    } else {
+                        app.showToast("回家已连接 · \(app.home.saved?.peerName ?? "")", kind: .success)
+                    }
+                }
+            } else {
+                app.showToast("还没绑定回家，先去把它连上", kind: .info)
+                depart(.home, from: g.point(.home), in: g.size)
+            }
+        case .company:
+            pulse(.company)
+            if let active = app.company.active {
+                app.showToast("公司内网已启用：\(active.name)", kind: .success)
+            } else if let first = app.company.configuration.companies.first {
+                do {
+                    try app.company.activate(first.id, apply: { try engine.refreshHomeRouting() })
+                    app.showToast("公司内网已启用：\(first.name)", kind: .success)
+                } catch {
+                    app.showToast("内网启用失败：\(error.localizedDescription)", kind: .error)
+                }
+            } else {
+                app.showToast("还没有公司内网的配置，先去加一条", kind: .info)
+                depart(.company, from: g.point(.company), in: g.size)
+            }
+        case .adblock:
+            pulseBend()
+            if engine.profile.adblock.enabled {
+                app.showToast("广告清理开着呢（\(engine.adblockRuleCount) 条规则）", kind: .info)
+            } else {
+                engine.setAdBlockEnabled(true)
+                app.showToast("广告清理已开启", kind: .success)
+            }
+        case .agent:
+            // 海外 Agent 场景：Gemini / Claude Code / Dia 这类对网络苛刻的软件都吃这份分流。
+            // 没绑配置会先弹绑定表单，绑过就直接切——底层是真实的场景切换，不是口号。
+            app.switchScene(.agent)
+            if !running { app.connectNetwork() }
+        case .allPass:
+            Task { await allPass(geometry: g) }
+        case .url(let site):
+            ask = ""
+            app.routes.focus(RouteSubject(host: site.host, port: Int(site.port), source: .dashboard))
+            if let probe {
+                depart(.why, from: probePoint(probe, geometry: g, star: starPoint(g)), in: g.size)
+            } else {
+                app.go(to: .why)
+            }
+        }
+    }
+
+    /// 一键全通：外网接管、回家、公司内网、广告清理，一次办完，各自报告。
+    /// 没配置的项如实说「缺什么」，不悄悄跳过。
+    private func allPass(geometry g: LPMapGeometry) async {
+        var done: [String] = []
+        var missing: [String] = []
+        if connected {
+            done.append("外网已接管")
+        } else {
+            app.connectNetwork()
+            done.append("外网接管中")
+        }
+        if app.home.saved != nil {
+            pulse(.home)
+            await app.home.reconnect()
+            done.append(app.home.failed ? "回家失败" : "回家已连")
+            if app.home.failed { missing.append("回家") }
+        } else {
+            missing.append("回家未绑定")
+        }
+        if app.company.active != nil {
+            done.append("内网已启用")
+        } else if let first = app.company.configuration.companies.first {
+            pulse(.company)
+            do {
+                try app.company.activate(first.id, apply: { try engine.refreshHomeRouting() })
+                done.append("内网已启用")
+            } catch {
+                missing.append("内网启用失败")
+            }
+        } else {
+            missing.append("内网未配置")
+        }
+        if engine.profile.adblock.enabled {
+            done.append("广告清理开着")
+        } else {
+            pulseBend()
+            engine.setAdBlockEnabled(true)
+            done.append("广告清理已开")
+        }
+        let summary = done.joined(separator: " · ")
+        if missing.isEmpty {
+            app.showToast("一步到位：\(summary)", kind: .success)
+        } else {
+            app.showToast("\(summary)｜还差：\(missing.joined(separator: "、"))", kind: .info)
+        }
+    }
+
+    /// 命令栏的入口：一句话先当意图办，办不了再当域名问。
+    private func runText(_ raw: String, geometry g: LPMapGeometry) {
+        guard let intent = resolveIntent(raw) else {
+            app.showToast("请输入域名或一句话：全通、回家、内网、广告清理、Agent 加速", kind: .info)
+            return
+        }
+        ask = ""
+        run(intent, geometry: g)
     }
 
     // MARK: 走过去
@@ -1351,6 +1520,7 @@ struct LPNetworkMap: View {
             ToolItem(title: "抓包", icon: "waveform.path.ecg") { depart(.capture, from: g.point(.tools), in: g.size) },
             ToolItem(title: "排障", icon: "stethoscope") { depart(.diagnostics, from: g.point(.tools), in: g.size) },
             ToolItem(title: "App 分流", icon: "brain") { depart(.learn, from: g.point(.tools), in: g.size) },
+            ToolItem(title: engine.state == .running ? "停止本地服务" : "启动本地服务", icon: "power") { app.toggle() },
             ToolItem(title: "设置", icon: "gearshape") { depart(.settings, from: g.point(.tools), in: g.size) },
             ToolItem(title: "导入配置", icon: "square.and.arrow.down") { app.beginImport() },
         ]
@@ -1580,13 +1750,44 @@ struct LPNetworkMap: View {
         }
     }
 
+    /// 底部指挥台：四枚「一点办到」的跨越 chips + 命令栏。一句话先当意图办，办不了再当域名问。
     private func askBar(_ g: LPMapGeometry) -> some View {
-        LPAskField(text: $ask, placeholder: "输入域名，看它走哪条路", focus: $askFocused) { text in
-            askWhy(text, geometry: g)
+        VStack(spacing: 8) {
+            leapChips(g)
+            LPAskField(text: $ask, placeholder: "一句话办到，或输入域名看它走哪", focus: $askFocused) { text in
+                runText(text, geometry: g)
+            }
+            .frame(width: min(420, g.size.width - 2 * (factsWidth(g) + 12)))
         }
-        // 底边三分：左下是事实，右下是主操作，中间给问路框留出余量。
-        .frame(width: min(380, g.size.width - 2 * (factsWidth(g) + 12)))
-        .position(x: g.size.width / 2, y: g.size.height - 34)
+        .position(x: g.size.width / 2, y: g.size.height - 50)
+    }
+
+    private func leapChips(_ g: LPMapGeometry) -> some View {
+        HStack(spacing: 8) {
+            leapChip("一键全通", icon: "bolt.fill") { run(.allPass, geometry: g) }
+            leapChip("回家", icon: "house") { run(.home, geometry: g) }
+            leapChip("广告清理", icon: "hand.raised") { run(.adblock, geometry: g) }
+            leapChip("Agent 加速", icon: "sparkles") { run(.agent, geometry: g) }
+        }
+    }
+
+    private func leapChip(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .bold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(LP.onInk)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(LP.ink))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     // MARK: 角上的事实与主操作

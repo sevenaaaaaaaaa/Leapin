@@ -588,20 +588,13 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 960
-            // 舞台：整片墨色空间，页头与那条活的路坐在上面；页面内容是一张浮在空间里的纸。
+            // 没有侧栏：整扇窗就是那个空间。首页是星图（地图即导航），其余页面是
+            // 「走到过的目的地」，页头的动词名点一下就回到这台 Mac。
             ZStack {
                 LPBackground()
-                HStack(spacing: 0) {
-                    SidebarView(compact: compact)
-                        // 侧栏的上缘和页头标题的上缘在同一条线上（标题栏之下同样 12pt）；
-                        // 红黄绿三个按钮在它上方的空间里。
-                        .padding(.leading, 10)
-                        .padding(.top, LPShell.headerTop)
-                        .padding(.bottom, 12)
-                    VStack(spacing: 0) {
-                        LPStage(compact: compact)
-                        pageContent
-                    }
+                VStack(spacing: 0) {
+                    LPStage(compact: compact)
+                    pageContent
                 }
             }
             .environment(\.lpWindowWidth, geo.size.width)
@@ -739,251 +732,6 @@ struct RootView: View {
     }
 }
 
-// MARK: - Sidebar
-
-@MainActor
-private struct SidebarView: View {
-    @EnvironmentObject private var app: AppModel
-    @ObservedObject private var engine = LeapinEngine.shared
-    var compact: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            brand
-                .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-                .padding(.horizontal, compact ? 0 : 16)
-                .padding(.top, 16)
-                .padding(.bottom, compact ? 12 : 16)
-
-            paletteEntry
-                .padding(.horizontal, compact ? 10 : 12)
-                .padding(.bottom, 16)
-
-            // 星图：导航是一张拓扑，不是一列后台 tab。紧凑栏（窄窗）保留图标列。
-            if compact {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 2) {
-                        ForEach(WorkbenchSidebar.groups) { group in
-                            ForEach(group.rows) { row in
-                                SidebarRow(title: row.title,
-                                           icon: row.icon,
-                                           selected: isSelected(row),
-                                           hint: row.shortcut,
-                                           compact: true) {
-                                    app.dispatch(row.destination)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-                }
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LPNavGraph()
-                        .padding(.top, 2)
-                }
-            }
-
-            EngineLine(compact: compact)
-                .padding(.horizontal, compact ? 8 : 12)
-                .padding(.vertical, 10)
-                .overlay(alignment: .top) { Rectangle().fill(LP.line).frame(height: 1) }
-        }
-        .padding(.vertical, 6)
-        .frame(width: compact ? LPShell.sidebarCompact : LPShell.sidebarWidth)
-        .lpSheet(radius: 20)
-        // 侧栏是搁在纸面上的一张卡：一圈很淡的投影把它和窗口分开，不用再加一道粗边。
-        .shadow(color: .black.opacity(0.05), radius: 14, y: 6)
-    }
-
-    /// 选中态只认 section 行：sheet 与导入是动作、不是页面，永远不选中。
-    /// `.why` 与 `.capture` 是同一个页面的两个 rawValue，任一成立都算「为什么」选中。
-    private func isSelected(_ row: WorkbenchSidebar.Row) -> Bool {
-        guard case .section(let raw) = row.destination,
-              let target = AppModel.Section(rawValue: raw) else { return false }
-        if target == .why || target == .capture {
-            return app.section == .why || app.section == .capture
-        }
-        return app.section == target
-    }
-
-    private var paletteEntry: some View {
-        Button {
-            app.showPalette = true
-        } label: {
-            if compact {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(LP.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 28)
-                    .lpSheet(radius: LPRadius.control)
-            } else {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(LP.textTertiary)
-                    // 与「前往」菜单、菜单栏面板同一个词：同一个东西不在三处叫三个名字。
-                    Text("命令面板")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LP.textSecondary)
-                    Spacer(minLength: 4)
-                    LPKeyCap(keys: "⌘K")
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .lpSheet(radius: LPRadius.control)
-            }
-        }
-        .buttonStyle(.plain)
-        .help("打开命令面板（⌘K）")
-        .accessibilityLabel("打开命令面板")
-    }
-
-    /// 字标旁边的标记与 App 图标是同一个母题（一条路：两个端点、一个朱红点），
-    /// 不是另一枚临时的字母块。口号用一句衬线：全 App 只有这里用它。
-    private var brand: some View {
-        HStack(spacing: 9) {
-            LPMark(size: 26)
-            if !compact {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Leapin")
-                        .font(.system(size: 14, weight: .semibold))
-                        .tracking(-0.2)
-                        .foregroundStyle(LP.text)
-                    Text("One leap. No detour.")
-                        .font(LPType.quote)
-                        .foregroundStyle(LP.textTertiary)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Leapin")
-    }
-}
-
-@MainActor
-private struct SidebarRow: View {
-    let title: String
-    let icon: String
-    let selected: Bool
-    var hint: String? = nil
-    var compact: Bool = false
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 18)
-                    .foregroundStyle(selected ? LP.accent : LP.textSecondary)
-                if !compact {
-                    Text(title)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? LP.text : LP.textSecondary)
-                    Spacer(minLength: 0)
-                    if hover, let hint, !selected {
-                        Text("⌘\(hint)")
-                            .font(LPFont.mono(11))
-                            .foregroundStyle(LP.textTertiary)
-                    }
-                }
-            }
-            .padding(.horizontal, compact ? 0 : 10)
-            .padding(.vertical, compact ? 8 : 6)
-            .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-            .background(
-                RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous)
-                    .fill(selected ? LP.selectionFill : (hover ? LP.hover : Color.clear))
-            )
-            .overlay(alignment: .leading) {
-                // 紧凑栏里图标居中，左侧胶囊会压到图标；选中态由底色和强调色图标表达。
-                if selected, !compact {
-                    Capsule()
-                        .fill(LP.accent)
-                        .frame(width: 2, height: 14)
-                        .offset(x: 1)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help(hint.map { "\(title)（⌘\($0)）" } ?? title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/// 侧栏脚注：本地服务自己开没开、听在哪个端口。
-///
-/// 它不是第二个「接管」开关——接管只有页头那一枚。这里只管服务本身，给手动配置
-/// 代理的 App（终端、浏览器）留一个不惊动系统代理的启停，所以它小、且只有一行。
-@MainActor
-private struct EngineLine: View {
-    @EnvironmentObject private var app: AppModel
-    @ObservedObject private var engine = LeapinEngine.shared
-    var compact: Bool = false
-
-    var body: some View {
-        if compact {
-            VStack(spacing: 8) {
-                StatusDot(color: stateColor, pulsing: engine.state == .running)
-                engineButton
-            }
-            .frame(maxWidth: .infinity)
-        } else {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    StatusDot(color: stateColor, pulsing: engine.state == .running)
-                    Text(engine.state.label)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(LP.text)
-                    Spacer(minLength: 4)
-                    engineButton
-                }
-                // 端口不是数量：用 String() 拼接，别让插值给它加千分位（7,892）。
-                Text("混合 " + String(engine.profile.general.mixedPort)
-                     + " · DNS " + String(engine.profile.dns.listenPort))
-                    .font(LPFont.mono(11))
-                    .foregroundStyle(LP.textTertiary)
-                    .lineLimit(1)
-                    .padding(.leading, 18)
-            }
-        }
-    }
-
-    private var engineButton: some View {
-        Button {
-            app.toggle()
-        } label: {
-            Image(systemName: engine.state == .running ? "stop.fill" : "play.fill")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(engine.state == .running ? LP.danger : LP.accent)
-                .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(engine.state == .running
-              ? "停止本地服务；如果已经接管，系统代理会同时恢复"
-              : "只启动本地服务，不接入系统代理。接管整个网络请用页头的「网络接管」")
-        .accessibilityLabel(engine.state == .running ? "停止本地服务" : "启动本地服务")
-    }
-
-    private var stateColor: Color {
-        switch engine.state {
-        case .running: return LP.mint
-        case .starting: return LP.amber
-        case .failed: return LP.danger
-        case .stopped: return LP.textTertiary
-        }
-    }
-}
-
 // MARK: - Page header
 
 @MainActor
@@ -994,14 +742,13 @@ struct PageHeaderBar: View {
 
     private var section: AppModel.Section { app.section ?? .dashboard }
 
-    /// 页头：标题块 + 当前页的 tab + 全局主开关，一条底线。它坐在墨色空间上，字全是墨上的白。
+    /// 页头：动词名（点它回星图）+ 当前页的 tab + 全局主开关，一条底线。字全是墨上的白。
     ///
+    /// 没有侧栏之后，页头的动词名就是「回到这台 Mac」的那扇门：点一下，回到星图。
     /// tab 住在页头里而不是页头下面：四个动词页于是从同一行开始画内容，
     /// tab 也不可能再和筛选 chip 混成一种东西。
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            // 标题用动词名：dashboard → 走哪、capture/why → 为什么。落到哪个页就写哪个动词，
-            // 否则页头会拿旧页名（网络活动 / 排障与配置）盖在动词页上。
             titleBlock
             if let tabs = app.headerTabs {
                 LPTabBar(items: tabs.items,
@@ -1010,11 +757,35 @@ struct PageHeaderBar: View {
                     .padding(.leading, 24)
             }
             Spacer(minLength: 16)
-            takeover
+            HStack(spacing: 12) {
+                paletteChip
+                takeover
+            }
         }
         .padding(.horizontal, LPSpace.inset)
         .padding(.top, LPShell.headerTop)
         .frame(height: LPShell.headerHeight, alignment: .top)
+    }
+
+    /// 命令面板的入口。侧栏退役后它住进页头：⌘K 依然是主路，这枚 chip 是给人看见的门。
+    private var paletteChip: some View {
+        Button {
+            app.showPalette = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .semibold))
+                LPKeyCap(keys: "⌘K")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .overlay(Capsule().strokeBorder(LP.inkLine, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("打开命令面板（⌘K）")
+        .accessibilityLabel("打开命令面板")
     }
 
     /// 文字框底边到页头底边的距离：下划线靠它落在页头与天空的交界上。
@@ -1022,23 +793,40 @@ struct PageHeaderBar: View {
         LPShell.headerHeight - 1 - LPShell.headerTop - LPShell.titleLine
     }
 
+    /// 动词名就是回程的门：点它回到这台 Mac 的星图。已经在星图上时只是名字，不可点。
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(section.headerTitle)
-                .font(LPType.title)
-                .tracking(-0.3)
-                .foregroundStyle(LP.text)
-                .lineLimit(1)
-                .fixedSize()
-            Text(section.headerSubtitle)
-                .font(.system(size: 12))
-                .foregroundStyle(LP.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+        Button {
+            guard section != .dashboard else { return }
+            app.go(to: .dashboard)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(section.headerTitle)
+                    .font(LPType.title)
+                    .tracking(-0.3)
+                    .foregroundStyle(titleHovering && section != .dashboard ? LP.accent : LP.text)
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(section == .dashboard ? section.headerSubtitle : "回到这台 Mac · 星图")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LP.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            // 四个动词名二到四个字不等；给标题块一个共同的最小宽，tab 的起点才在每页都对齐。
+            .frame(minWidth: compact ? 0 : 96, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        // 四个动词名二到四个字不等；给标题块一个共同的最小宽，tab 的起点才在每页都对齐。
-        .frame(minWidth: compact ? 0 : 96, alignment: .leading)
+        .buttonStyle(.plain)
+        .disabled(section == .dashboard)
+        .onHover { hovering in
+            guard section != .dashboard else { return }
+            titleHovering = hovering
+        }
+        .help(section == .dashboard ? "" : "回到这台 Mac 的星图")
+        .accessibilityLabel(section == .dashboard ? section.headerTitle : "回到这台 Mac 的星图")
     }
+
+    @State private var titleHovering = false
 
     /// 全局唯一的主开关：系统流量有没有交给 Leapin。
     ///
