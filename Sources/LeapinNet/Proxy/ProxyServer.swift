@@ -913,8 +913,11 @@ public final class ProxyServer: @unchecked Sendable {
     }
 
     private func recordRejected(_ meta: ConnectionMeta, decision: RouteDecision, blockedBy: String) {
-        flows?.record(makeEvent(phase: .rejected, meta: meta, decision: decision,
-                                bytesIn: 0, bytesOut: 0, durationMs: 0, blockedBy: blockedBy))
+        // 拦的是谁就归谁：分类来自净化包（内置 + 导入），查不出类不硬造。
+        var event = makeEvent(phase: .rejected, meta: meta, decision: decision,
+                              bytesIn: 0, bytesOut: 0, durationMs: 0, blockedBy: blockedBy)
+        event.category = PurifyClassifier.shared.classify(host: meta.host)
+        flows?.record(event)
         LPLog.shared.info("net.proxy", "rejected \(meta.host):\(meta.port) (\(blockedBy))")
     }
 

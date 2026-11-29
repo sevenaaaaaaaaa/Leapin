@@ -506,6 +506,56 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: 净化包（导入的分类 / URL 清理规则）
+
+    /// 导入的净化包数量（内置包不计入）。净化星球上展示。
+    @Published var purifyPackCount = 0
+
+    /// 从配置根目录的 purify/*.json 热重载净化包——不重启引擎，下一个被拦的请求就按新包分类。
+    func reloadPurifyClassifier() {
+        PurifyClassifier.shared.reload(root: engine.store.root)
+        purifyPackCount = PurifyClassifier.shared.importedCount
+    }
+
+    /// 导入一份净化包 JSON：校验、拷进 purify/ 目录、热重载。
+    func importPurifyPack(url: URL) {
+        do {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard data.count <= 2 * 1024 * 1024, let text = String(data: data, encoding: .utf8) else {
+                throw LeapinError.invalidConfiguration("请选择 2 MB 内的 UTF-8 净化包")
+            }
+            let pack = try JSONDecoder().decode(PurifyPack.self, from: Data(text.utf8))
+            guard !pack.name.trimmingCharacters(in: .whitespaces).isEmpty,
+                  pack.categories.contains(where: { !$0.patterns.isEmpty }) || !(pack.clean?.params.isEmpty ?? true) else {
+                throw LeapinError.invalidConfiguration("净化包里要有分类模式或清理参数")
+            }
+            let safe = pack.name.map { character in
+                character.isLetter || character.isNumber ? character : "-"
+            }
+            let directory = engine.store.root.appendingPathComponent("purify", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let target = directory.appendingPathComponent("\(safe).json")
+            try text.write(to: target, atomically: true, encoding: .utf8)
+            reloadPurifyClassifier()
+            let categories = pack.categories.map(\.name).joined(separator: "、")
+            showToast("净化包已导入：\(categories.isEmpty ? pack.name : categories)", kind: .success)
+        } catch {
+            showToast("净化包导入失败：\(Redactor.redact(error.localizedDescription))", kind: .error)
+        }
+    }
+
+    /// 移除全部导入包，回到内置分类。
+    func resetPurifyPacks() {
+        let directory = engine.store.root.appendingPathComponent("purify", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
+            for file in files where file.pathExtension.lowercased() == "json" {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        reloadPurifyClassifier()
+        showToast("已移除导入的净化包，回到内置分类", kind: .info)
+    }
+
     func switchScene(_ scene: NetworkScene, profileID: UUID? = nil) {
         guard !networkBusy, !engine.configurationBusy else { return }
         guard let id = profileID ?? scenes.profileID(for: scene), engine.profiles.contains(where: { $0.id == id }) else {
@@ -638,6 +688,8 @@ struct RootView: View {
             if app.autostartProxy, engine.state != .running {
                 await engine.start()
             }
+            // 净化包在启动时热装载：导入过的分类与清理参数立即生效。
+            app.reloadPurifyClassifier()
         }
         .onOpenURL { app.handle(url: $0) }
         .onReceive(NotificationCenter.default.publisher(for: .lpNavigate)) { note in

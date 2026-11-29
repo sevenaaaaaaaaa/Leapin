@@ -604,6 +604,8 @@ public struct FlowEvent: Sendable, Identifiable, Codable {
     public var bytesOut: Int
     public var durationMs: Int
     public var blockedBy: String?     // "adblock" / "rule" / nil
+    /// 拦截的净化分类（"广告" / "追踪" / "遥测" / "攻击" / 自定义包里的类名）；非拦截为 nil。
+    public var category: String?
     /// Rule chain that produced policy; nil for events recorded before v1.5.
     public var chain: RuleChain?
 
@@ -611,12 +613,12 @@ public struct FlowEvent: Sendable, Identifiable, Codable {
                 network: String = "tcp", policy: String = "", matchedRule: String? = nil,
                 outbound: String = "", sourceApp: String? = nil, sourcePID: Int32? = nil,
                 bytesIn: Int = 0, bytesOut: Int = 0, durationMs: Int = 0, blockedBy: String? = nil,
-                chain: RuleChain? = nil) {
+                category: String? = nil, chain: RuleChain? = nil) {
         self.id = id; self.timestamp = timestamp; self.phase = phase; self.host = host
         self.port = port; self.network = network; self.policy = policy
         self.matchedRule = matchedRule; self.outbound = outbound; self.sourceApp = sourceApp
         self.sourcePID = sourcePID; self.bytesIn = bytesIn; self.bytesOut = bytesOut
-        self.durationMs = durationMs; self.blockedBy = blockedBy; self.chain = chain
+        self.durationMs = durationMs; self.blockedBy = blockedBy; self.category = category; self.chain = chain
     }
 }
 

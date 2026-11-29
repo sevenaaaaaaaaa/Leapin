@@ -195,7 +195,7 @@ private struct LPProbe: Equatable {
 /// 这就是 Leapin 名字的含义——很多时候只要一点，所有问题都解决。
 private enum LeapIntent {
     case allPass, takeover, home, company, adblock, agent
-    case url(SiteTarget)
+    case url(raw: String, site: SiteTarget)
 }
 
 @MainActor
@@ -243,6 +243,8 @@ struct LPNetworkMap: View {
     /// 「问路」框里的字。边打边画，回车才去「为什么」。
     @State private var ask = ""
     @State private var probe: LPProbe?
+    /// URL 优化卡：一条链接的清理结果、建议线路与净化层判定。
+    @State private var optimized: OptimizedURL?
     @FocusState private var askFocused: Bool
     @State private var departing: UnitPoint?
     @State private var toolsOpen = false
@@ -308,6 +310,7 @@ struct LPNetworkMap: View {
                 sceneRail(g)
                 recentDecisions(g)
                 probeTag(g)
+                optimizerCard(g)
                 askBar(g)
                 cornerFacts(g)
                 actions(g)
@@ -329,8 +332,13 @@ struct LPNetworkMap: View {
         .task(id: engine.state) { await drive() }
         .task {
             #if DEBUG
-            // 快照工具预填问路框：探针画成什么样，不靠人手敲。与 Platform.swift 的快照钩子同一类。
-            if let seed = ProcessInfo.processInfo.environment["LEAPIN_SHOT_ASK"] { ask = seed }
+            // 快照工具预填问路框：探针画成什么样，不靠人手敲。带 :// 的种子直接跑优化器。
+            if let seed = ProcessInfo.processInfo.environment["LEAPIN_SHOT_ASK"] {
+                ask = seed
+                if seed.contains("://") {
+                    runText(seed, geometry: LPMapGeometry(size: CGSize(width: 1200, height: 800), hasOther: false))
+                }
+            }
             #endif
             try? await Task.sleep(for: .milliseconds(1100))
             settled = true
@@ -356,7 +364,10 @@ struct LPNetworkMap: View {
             if new == .running && old != .running { ignite() }
             if old == .running && new != .running { dim() }
         }
-        .onChange(of: ask) { _, text in probe = resolveProbe(text) }
+        .onChange(of: ask) { _, text in
+            probe = resolveProbe(text)
+            if text.isEmpty { withAnimation(LPMotion.quick) { optimized = nil } }
+        }
         // 这一页没有列表可过滤：⌘F 落到「问路」框，而不是弹命令面板。
         .onChange(of: app.searchFocusRequest) { _, _ in askFocused = true }
         .onDisappear { discovery.stop() }
@@ -1021,7 +1032,7 @@ struct LPNetworkMap: View {
         if t.contains("agent") || t.contains("gemini") || t.contains("claude") || t.contains("dia")
             || t == "ai" || t.hasPrefix("ai ") || t.contains("ai加速") { return .agent }
         if t.contains("接管") || t.contains("外网") || t.contains("代理") || t.contains("连接") || t.contains("启动") { return .takeover }
-        return SiteTarget(text).map { .url($0) }
+        return SiteTarget(text).map { .url(raw: text, site: $0) }
     }
 
     private func pulse(_ place: LPPlace) {
@@ -1089,13 +1100,19 @@ struct LPNetworkMap: View {
             if !running { app.connectNetwork() }
         case .allPass:
             Task { await allPass(geometry: g) }
-        case .url(let site):
+        case .url(let raw, let site):
             ask = ""
-            app.routes.focus(RouteSubject(host: site.host, port: Int(site.port), source: .dashboard))
-            if let probe {
-                depart(.why, from: probePoint(probe, geometry: g, star: starPoint(g)), in: g.size)
+            // URL 优化：清参数 + 判线路 + 净化层判定，全部离线算出，不发任何请求。
+            let match = engine.explain(host: site.host)
+                ?? RuleEngine(profile: engine.profile).explain(ConnectionMeta(host: site.host, port: site.port))
+            if let result = URLOptimizer.optimize(raw,
+                    cleanParams: PurifyClassifier.shared.cleanParams(),
+                    rulePolicy: match.policy,
+                    purifyBlocked: engine.adblockVerdict(domain: site.host).blocked) {
+                withAnimation(LPMotion.standard) { optimized = result }
+                bumpEffect()
             } else {
-                app.go(to: .why)
+                app.showToast("本地或内网地址不进优化器，它们不经过净化层", kind: .info)
             }
         }
     }
@@ -1147,14 +1164,18 @@ struct LPNetworkMap: View {
         }
     }
 
-    /// 命令栏的入口：一句话先当意图办，办不了再当域名问。
+    /// 命令栏的入口：一句话先当意图办，办不了再当域名问。URL 保留在框里——优化卡就钉在它上方。
     private func runText(_ raw: String, geometry g: LPMapGeometry) {
         guard let intent = resolveIntent(raw) else {
             app.showToast("请输入域名或一句话：全通、回家、内网、广告清理、Agent 加速", kind: .info)
             return
         }
-        ask = ""
-        run(intent, geometry: g)
+        if case .url = intent {
+            run(intent, geometry: g)
+        } else {
+            ask = ""
+            run(intent, geometry: g)
+        }
     }
 
     // MARK: 走过去
@@ -1757,6 +1778,92 @@ struct LPNetworkMap: View {
     }
 
     /// 底部指挥台：四枚「一点办到」的跨越 chips + 命令栏。一句话先当意图办，办不了再当域名问。
+    /// URL 优化卡：一条链接进来，给出清干净的地址、去掉的参数、建议线路与净化层判定。
+    /// 全部离线算出——「现有 URL 的优化」不靠联网，靠净化包与本机规则。
+    @ViewBuilder private func optimizerCard(_ g: LPMapGeometry) -> some View {
+        if let result = optimized {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(LP.accent)
+                    Text("URL 优化")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(LP.text)
+                    Spacer()
+                    Button {
+                        withAnimation(LPMotion.quick) { optimized = nil }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(LP.textTertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭优化结果")
+                }
+                HStack(spacing: 8) {
+                    Text(result.cleaned)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(LP.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button {
+                        LPClipboard.copy(result.cleaned)
+                        app.showToast("已复制优化后的链接", kind: .success)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LP.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("复制优化后的链接")
+                    Button {
+                        if let url = URL(string: result.cleaned) { NSWorkspace.shared.open(url) }
+                    } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LP.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("用优化后的链接打开")
+                }
+                HStack(spacing: 8) {
+                    optimizerChip("去除参数 \(result.removed.count)",
+                                  tint: result.removed.isEmpty ? LP.textTertiary : LP.accent)
+                    optimizerChip(result.route, tint: result.purifyBlocked ? LP.danger : LP.mint)
+                    Button {
+                        app.routes.focus(RouteSubject(host: result.host, port: 443, source: .dashboard))
+                        depart(.why, from: starPoint(g), in: g.size)
+                    } label: {
+                        Text("去为什么")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LP.accent)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+            .padding(12)
+            .frame(width: 520)
+            .background(RoundedRectangle(cornerRadius: LPRadius.panel, style: .continuous).fill(LP.sheet.opacity(0.97)))
+            .overlay(RoundedRectangle(cornerRadius: LPRadius.panel, style: .continuous).strokeBorder(LP.lineStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.10), radius: 16, y: 6)
+            .position(x: g.size.width / 2, y: g.size.height - 126)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("URL 优化：\(result.cleaned)，\(result.route)，去除 \(result.removed.count) 个参数")
+        }
+    }
+
+    private func optimizerChip(_ title: String, tint: Color) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
+            .background(Capsule().fill(tint.opacity(0.10)))
+            .overlay(Capsule().strokeBorder(tint.opacity(0.4), lineWidth: 1))
+    }
+
     private func askBar(_ g: LPMapGeometry) -> some View {
         VStack(spacing: 8) {
             leapChips(g)

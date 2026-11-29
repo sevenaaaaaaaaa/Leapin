@@ -146,12 +146,14 @@ public struct ResidentFlowBrief: Identifiable, Sendable, Equatable {
     public var host: String
     public var label: String
     public var kind: ResidentFlowKind
-    public init(id: UUID, host: String, label: String, kind: ResidentFlowKind) {
-        self.id = id; self.host = host; self.label = label; self.kind = kind
+    /// 拦截的净化分类（"广告" / "追踪" / …）；非拦截为 nil。
+    public var category: String?
+    public init(id: UUID, host: String, label: String, kind: ResidentFlowKind, category: String? = nil) {
+        self.id = id; self.host = host; self.label = label; self.kind = kind; self.category = category
     }
 
     public static func label(for flow: FlowEvent) -> String {
-        if flow.blockedBy != nil { return "拦截" }
+        if flow.blockedBy != nil { return flow.category ?? "拦截" }
         return flow.policy.isEmpty ? "—" : flow.policy
     }
 
@@ -168,7 +170,7 @@ public struct ResidentFlowBrief: Identifiable, Sendable, Equatable {
     public static func briefs(from flows: [FlowEvent], limit: Int = 3) -> [ResidentFlowBrief] {
         flows.suffix(limit).reversed().map { flow in
             ResidentFlowBrief(id: flow.id, host: flow.host,
-                              label: label(for: flow), kind: kind(for: flow))
+                              label: label(for: flow), kind: kind(for: flow), category: flow.category)
         }
     }
 }
@@ -237,6 +239,8 @@ public struct ResidentStatus: Sendable, Equatable {
     public var exitGroup: String?
     public var rates: ResidentRates
     public var blocked: Int
+    /// 拦截按净化分类的累计数（"广告" / "追踪" / "遥测" / "攻击" / 自定义 / "其它拦截"）。
+    public var blockedByCategory: [String: Int]
     public var connections: Int
     public var coverage: ResidentCoverage
     public var issues: [ResidentIssue]
@@ -247,12 +251,14 @@ public struct ResidentStatus: Sendable, Equatable {
 
     public init(tone: ResidentTone, title: String, subtitle: String, stateLabel: String,
                 profileName: String, exit: String?, exitGroup: String? = nil, rates: ResidentRates,
-                blocked: Int, connections: Int, coverage: ResidentCoverage, issues: [ResidentIssue],
+                blocked: Int, blockedByCategory: [String: Int] = [:], connections: Int,
+                coverage: ResidentCoverage, issues: [ResidentIssue],
                 recent: [ResidentFlowBrief]) {
         self.tone = tone; self.title = title; self.subtitle = subtitle
         self.stateLabel = stateLabel; self.profileName = profileName; self.exit = exit
         self.exitGroup = exitGroup
-        self.rates = rates; self.blocked = blocked; self.connections = connections
+        self.rates = rates; self.blocked = blocked; self.blockedByCategory = blockedByCategory
+        self.connections = connections
         self.coverage = coverage; self.issues = issues; self.recent = recent
     }
 
@@ -325,6 +331,7 @@ public struct ResidentStatus: Sendable, Equatable {
                               stateLabel: input.state.label,
                               profileName: input.profileName, exit: input.exit,
                               exitGroup: input.exitGroup, rates: rates, blocked: input.stats.blocked,
+                              blockedByCategory: input.stats.blockedByCategory,
                               connections: input.activeConnections,
                               coverage: input.coverage, issues: issues,
                               recent: ResidentFlowBrief.briefs(from: input.flows))

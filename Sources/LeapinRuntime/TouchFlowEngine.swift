@@ -28,6 +28,8 @@ public struct EngineStats: Sendable, Equatable {
     public var bytesOut: Int = 0
     public var connections: Int = 0
     public var blocked: Int = 0
+    /// 拦截按净化分类的累计数（"广告" / "追踪" / "遥测" / "攻击" / 自定义 / "其它拦截"）。
+    public var blockedByCategory: [String: Int] = [:]
     public var captures: Int = 0
     public var requests: Int = 0
     public var startedAt: Date?
@@ -752,7 +754,10 @@ public final class LeapinEngine: ObservableObject {
             stats.requests += 1
             stats.bytesIn += event.bytesIn
             stats.bytesOut += event.bytesOut
-            if event.blockedBy != nil { stats.blocked += 1 }
+            if event.blockedBy != nil {
+                stats.blocked += 1
+                stats.blockedByCategory[event.category ?? "其它拦截", default: 0] += 1
+            }
             if event.phase == .opened { stats.connections += 1 }
         }
         flows.append(contentsOf: events)

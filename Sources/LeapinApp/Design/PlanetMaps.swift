@@ -19,6 +19,7 @@ struct LPPurifyMap: View {
     @State private var lastBlocked = 0
     @State private var burst: [UUID: Date] = [:]
     @State private var settled = false
+    @State private var showPackImporter = false
 
     private var status: ResidentStatus { resident.status }
     private var running: Bool { engine.state == .running }
@@ -39,6 +40,13 @@ struct LPPurifyMap: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
+            .fileImporter(isPresented: $showPackImporter, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    _ = url.startAccessingSecurityScopedResource()
+                    defer { url.stopAccessingSecurityScopedResource() }
+                    app.importPurifyPack(url: url)
+                }
+            }
         }
         .task(id: engine.state) { await drive() }
         .task {
@@ -156,18 +164,50 @@ struct LPPurifyMap: View {
             .accessibilityLabel("净化层，\(enabled ? "守护中" : "未开启")")
     }
 
-    /// 上半：两个大数字——拦截总数与在守规则数。这一屏的「力量」先给数字。
+    /// 上半：两个大数字 + 拦截分类。分类来自净化包（内置 + 导入），不是编出来的口号。
     private func stats(_ g: LPPurifyGeometry) -> some View {
-        HStack(spacing: 0) {
-            stat("\(status.blocked)", "次拦截", color: LP.danger)
-            Rectangle().fill(LP.line).frame(width: 1, height: 46)
-            stat("\(engine.adblockRuleCount)", "条净化规则", color: LP.mint)
-            Rectangle().fill(LP.line).frame(width: 1, height: 46)
-            stat("\(recentBlocked.count)", "条最近拦截", color: LP.text)
+        VStack(spacing: 12) {
+            HStack(spacing: 0) {
+                stat("\(status.blocked)", "次拦截", color: LP.danger)
+                Rectangle().fill(LP.line).frame(width: 1, height: 46)
+                stat("\(engine.adblockRuleCount)", "条净化规则", color: LP.mint)
+                Rectangle().fill(LP.line).frame(width: 1, height: 46)
+                stat("\(recentBlocked.count)", "条最近拦截", color: LP.text)
+            }
+            .frame(width: 460, height: 60)
+            categoryRow
         }
-        .frame(width: 460, height: 60)
-        .position(x: g.size.width / 2, y: 96)
+        .position(x: g.size.width / 2, y: 104)
         .allowsHitTesting(false)
+    }
+
+    /// 分类 chips：拦截都拦在哪一类。空的分类不出现。
+    @ViewBuilder private var categoryRow: some View {
+        let categories = status.blockedByCategory
+            .sorted { $0.value > $1.value }
+            .prefix(6)
+        if categories.isEmpty {
+            Text("还没有拦截记录 · 开启净化层后，脏流量会在这里被分类")
+                .font(.system(size: 12))
+                .foregroundStyle(LP.textTertiary)
+        } else {
+            HStack(spacing: 8) {
+                ForEach(Array(categories), id: \.key) { name, count in
+                    HStack(spacing: 5) {
+                        Text(name)
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("\(count)")
+                            .font(.system(size: 12, design: .monospaced))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(name == "攻击" ? LP.danger : (name == "广告" ? LP.accent : LP.mint))
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+                    .background(Capsule().fill(LP.mint.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(LP.mint.opacity(0.35), lineWidth: 1))
+                }
+            }
+        }
     }
 
     private func stat(_ value: String, _ label: String, color: Color) -> some View {
@@ -203,7 +243,7 @@ struct LPPurifyMap: View {
         }
     }
 
-    /// 底部指挥台：总开关 + 管理入口。
+    /// 底部指挥台：总开关 + 净化包 + 管理入口。
     private func controls(_ g: LPPurifyGeometry) -> some View {
         HStack(spacing: 14) {
             Toggle("去广告", isOn: Binding(
@@ -213,9 +253,36 @@ struct LPPurifyMap: View {
             .toggleStyle(.switch)
             .disabled(!running)
             .help(running ? "开启或关闭净化层" : "本地服务未运行，先在 Leapin 星球接管网络")
-            Text(enabled ? "守护中：广告、追踪与遥测都过这层" : "关闭中：脏流量直达你的设备")
+
+            Button {
+                showPackImporter = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("导入净化包")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(LP.accent)
+            }
+            .buttonStyle(.plain)
+            .help("导入 JSON 净化包：自定义拦截分类与 URL 清理参数")
+
+            Button {
+                app.resetPurifyPacks()
+            } label: {
+                Text("恢复内置")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LP.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(app.purifyPackCount == 0)
+            .help("移除导入的净化包，回到内置分类")
+
+            Text(app.purifyPackCount == 0 ? "净化包：内置" : "净化包：内置 + \(app.purifyPackCount) 个导入")
                 .font(.system(size: 12))
                 .foregroundStyle(LP.textSecondary)
+
             Button("管理规则与白名单") { app.go(to: .adblock) }
                 .buttonStyle(.plain)
                 .font(.system(size: 12, weight: .medium))
