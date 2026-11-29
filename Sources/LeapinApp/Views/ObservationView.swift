@@ -33,11 +33,9 @@ struct ObservationView: View {
     }
 
     @ViewBuilder var body: some View {
-        if embedded {
-            page
-        } else {
-            page.navigationTitle("观测")
-        }
+        // 全 App 不设 navigationTitle：一旦设了，SwiftUI 就把窗口标题栏连灰带一起显示回来
+        // （与其它页同一约定）。独立形态与内嵌形态都只画内容。
+        page
     }
 
     private var page: some View {

@@ -1555,10 +1555,19 @@ struct LPNetworkMap: View {
             ToolItem(title: "抓包", icon: "waveform.path.ecg") { depart(.capture, from: g.point(.tools), in: g.size) },
             ToolItem(title: "排障", icon: "stethoscope") { depart(.diagnostics, from: g.point(.tools), in: g.size) },
             ToolItem(title: "App 分流", icon: "brain") { depart(.learn, from: g.point(.tools), in: g.size) },
+            ToolItem(title: "内核能力", icon: "cpu") { app.showCapabilities = true },
+            ToolItem(title: "复制终端代理", icon: "doc.on.clipboard") { copyTerminalProxy() },
             ToolItem(title: engine.state == .running ? "停止本地服务" : "启动本地服务", icon: "power") { app.toggle() },
             ToolItem(title: "设置", icon: "gearshape") { depart(.settings, from: g.point(.tools), in: g.size) },
             ToolItem(title: "导入配置", icon: "square.and.arrow.down") { app.beginImport() },
         ]
+    }
+
+    /// 老总览的一键：把本机混合端口的代理环境变量放进剪贴板。
+    private func copyTerminalProxy() {
+        let port = engine.profile.general.mixedPort
+        LPClipboard.copy("export http_proxy=http://127.0.0.1:\(port) https_proxy=http://127.0.0.1:\(port) all_proxy=socks5h://127.0.0.1:\(port) no_proxy=localhost,127.0.0.1,::1")
+        app.showToast(running ? "已复制终端代理环境命令" : "已复制；使用前请先启动网络服务", kind: .info)
     }
 
     /// 工具的卫星：点一下「工具」，几件工具从它右边一列展开，各连一条短线。
