@@ -134,7 +134,7 @@ struct LPMapGeometry {
     var direct: CGPoint { point(270, 0.52) }
 }
 
-private enum LPMapMath {
+enum LPMapMath {
     static func lerp(_ a: CGPoint, _ b: CGPoint, _ t: Double) -> CGPoint {
         CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
     }

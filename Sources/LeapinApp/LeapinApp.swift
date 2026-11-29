@@ -118,12 +118,16 @@ final class AppModel: ObservableObject {
     /// 导航页。`.why` 是 M2 新增的「为什么」动词页；`.capture` 保留为它的深链 alias：
     /// 两个 rawValue 都落到 `WhyPage`，侧栏与「前往」菜单只列 `why` 一行。
     enum Section: String, CaseIterable, Identifiable {
-        case dashboard, rules, rewrite, adblock, capture, why, ssh, nas, learn, profiles, settings, activity, diagnostics
+        case dashboard, leapin, purify, fuse
+        case rules, rewrite, adblock, capture, why, ssh, nas, learn, profiles, settings, activity, diagnostics
         case home, company, tools
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .dashboard: return "总览"
+            case .dashboard: return "星域"
+            case .leapin: return "Leapin 星球"
+            case .purify: return "净化星球"
+            case .fuse: return "融合星球"
             case .rules: return "分流规则"
             case .rewrite: return "请求重写"
             case .adblock: return "去广告"
@@ -143,7 +147,10 @@ final class AppModel: ObservableObject {
         }
         var icon: String {
             switch self {
-            case .dashboard: return "gauge.with.dots.needle.67percent"
+            case .dashboard: return "sparkles"
+            case .leapin: return "network"
+            case .purify: return "leaf"
+            case .fuse: return "arrow.triangle.merge"
             case .rules: return "arrow.triangle.branch"
             case .rewrite: return "arrow.triangle.2.circlepath"
             case .adblock: return "hand.raised.fill"
@@ -165,13 +172,16 @@ final class AppModel: ObservableObject {
         var supportsSearch: Bool {
             switch self {
             case .rules, .rewrite, .capture, .why, .adblock, .profiles, .activity, .diagnostics: return true
-            case .dashboard, .ssh, .nas, .learn, .settings, .home, .company, .tools: return false
+            case .dashboard, .leapin, .purify, .fuse, .ssh, .nas, .learn, .settings, .home, .company, .tools: return false
             }
         }
 
         var subtitle: String {
             switch self {
-            case .dashboard: return "场景、常用资源与便捷操作"
+            case .dashboard: return "三颗星球 · Leapin / 净化 / 融合"
+            case .leapin: return "网络体验 · 代理与观察"
+            case .purify: return "去追踪 · 去广告 · 去浪费"
+            case .fuse: return "内网 · NAS · 外网的高级定制"
             case .rules: return "Clash / Surge 规则、策略组与规则集"
             case .rewrite: return "改请求头、改响应正文、Mock 接口与重定向"
             case .adblock: return "过滤列表、拦截统计与白名单"
@@ -198,11 +208,11 @@ final class AppModel: ObservableObject {
         /// 于是「标题写的页」和「身体画的页」不可能对不上。
         var verb: WorkbenchVerb? {
             switch self {
-            case .dashboard, .profiles: return .goWhere
+            case .dashboard, .profiles, .leapin, .purify, .fuse: return .goWhere
             case .rules: return .howJudged
             case .rewrite, .adblock: return .whatChanged
             case .why, .capture, .activity, .diagnostics: return .why
-        case .ssh, .nas, .learn, .settings, .home, .company, .tools: return nil
+            case .ssh, .nas, .learn, .settings, .home, .company, .tools: return nil
         }
     }
 
@@ -688,8 +698,12 @@ struct RootView: View {
     /// 但 rawValue 全部保留：外链、旧 defaults 里的 startSection 和通知还能落到同一页。
     @ViewBuilder private var sectionContent: some View {
         switch app.section ?? .dashboard {
-        case .dashboard: GoWherePage(initialTab: .overview)
-        case .profiles: GoWherePage(initialTab: .profiles)
+        // 星域（god 视角）是唯一的入口：三颗星球，点谁就旅行到谁的内部模型。
+        case .dashboard: LPPlanetSystem()
+        case .leapin: LPNetworkMap(scenes: app.scenes, bookmarks: app.bookmarks)
+        case .purify: LPPurifyMap()
+        case .fuse: LPFuseMap()
+        case .profiles: ProfilesView(showsPageHeader: false)
         case .rules: RulesView()
         case .rewrite: RewriteView()
         // RewriteView 没有 initialTab：它固定从「重写」进，去广告是页内第四个 tab。

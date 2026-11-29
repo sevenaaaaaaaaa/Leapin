@@ -35,8 +35,8 @@ enum LPStation: Equatable {
 
     @MainActor static func of(_ section: AppModel.Section?) -> LPStation {
         switch section {
-        case .dashboard: return .map
-        case .profiles, .none: return .route
+        case .dashboard, .leapin, .purify, .fuse: return .map
+        case .profiles: return .route
         case .rules: return .gate
         case .rewrite, .adblock: return .bend
         case .why, .capture, .activity, .diagnostics: return .trace

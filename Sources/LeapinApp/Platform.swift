@@ -193,8 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 快照名跟着 M2 的新壳走（T-13）：同一个像素由哪个视图画，必须和 sectionContent 一致。
                 // 退役页没有自己的快照名了——它们的名字现在指向落点所在的动词页那一页。
                 switch spec {
-                case "dashboard": content = AnyView(GoWherePage(initialTab: .overview).environmentObject(model))
-                case "profiles": content = AnyView(GoWherePage(initialTab: .profiles).environmentObject(model))
+                case "dashboard": content = AnyView(LPPlanetSystem().environmentObject(model))
+                case "leapin": content = AnyView(LPNetworkMap(scenes: model.scenes, bookmarks: model.bookmarks).environmentObject(model))
+                case "purify": content = AnyView(LPPurifyMap().environmentObject(model))
+                case "fuse": content = AnyView(LPFuseMap().environmentObject(model))
+                case "profiles": content = AnyView(ProfilesView(showsPageHeader: false).environmentObject(model))
                 case "settings": content = AnyView(SettingsView().environmentObject(model))
                 case "rules": content = AnyView(RulesView().environmentObject(model))
                 case "capture", "why": content = AnyView(WhyPage(initialTab: .connections).environmentObject(model))
