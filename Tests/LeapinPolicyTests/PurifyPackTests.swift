@@ -15,6 +15,7 @@ final class PurifyPackTests: XCTestCase {
         XCTAssertEqual(classifier.classify(host: "www.googlesyndication.com"), "广告")
         XCTAssertEqual(classifier.classify(host: "www.google-analytics.com"), "追踪")
         XCTAssertEqual(classifier.classify(host: "events.hotjar.com"), "追踪")
+        XCTAssertEqual(classifier.classify(host: "tracker.example.net"), "追踪")
         XCTAssertEqual(classifier.classify(host: "telemetry.example.com"), "遥测")
         XCTAssertEqual(classifier.classify(host: "crashlytics.example.com"), "遥测")
         XCTAssertEqual(classifier.classify(host: "phishing-login.example.net"), "攻击")

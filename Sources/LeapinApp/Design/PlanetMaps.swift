@@ -20,6 +20,8 @@ struct LPPurifyMap: View {
     @State private var burst: [UUID: Date] = [:]
     @State private var settled = false
     @State private var showPackImporter = false
+    /// 盾成形 / 消散的那一刻：拨盾上开关的动画从它推。
+    @State private var toggleAt: Date?
 
     private var status: ResidentStatus { resident.status }
     private var running: Bool { engine.state == .running }
@@ -34,9 +36,10 @@ struct LPPurifyMap: View {
             ZStack(alignment: .topLeading) {
                 canvas(g)
                 shieldLabel(g)
-                stats(g)
+                shieldSwitch(g)
+                floatingStats(g)
                 recentList(g)
-                controls(g)
+                packChips(g)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
@@ -55,7 +58,10 @@ struct LPPurifyMap: View {
         }
     }
 
-    private var animating: Bool { !reduceMotion && (running || !settled || !packets.isEmpty) }
+    private var animating: Bool {
+        !reduceMotion && (running || !settled || !packets.isEmpty
+                          || (toggleAt.map { Date().timeIntervalSince($0) < 1.1 } ?? false))
+    }
 
     private func canvas(_ g: LPPurifyGeometry) -> some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: !animating)) { timeline in
@@ -97,30 +103,45 @@ struct LPPurifyMap: View {
                          with: .color(ink.opacity(0.03 + 0.05 * twinkle)))
         }
 
-        // 净化层：一道横贯的弧形护盾。开着时薄荷绿呼吸，关着时墨色虚线。
+        // 净化层：一道横贯的弧形护盾，就是开关本身——拨盾上的开关，盾当场成形 / 消散。
         var shield = Path()
         shield.move(to: CGPoint(x: 0, y: g.shieldY))
         shield.addQuadCurve(to: CGPoint(x: g.size.width, y: g.shieldY),
                             control: CGPoint(x: g.size.width / 2, y: g.shieldY - 56))
+        // 成形：从左到右长出来；消散：向右缩回去。平时薄荷绿呼吸，关着时墨色虚线。
+        var shown = shield
+        var alphaMul = 1.0
+        if let toggleAt {
+            let age = now.timeIntervalSince(toggleAt)
+            if enabled {
+                shown = shield.trimmedPath(from: 0, to: LPMapMath.easeOut(min(1, max(0, age / 0.6))))
+                alphaMul = min(1, max(0, age / 0.3))
+            } else {
+                shown = shield.trimmedPath(from: LPMapMath.easeOut(min(1, max(0, age / 0.5))), to: 1)
+                alphaMul = max(0, 1 - min(1, max(0, age / 0.5)))
+            }
+        }
         if enabled {
-            context.stroke(shield, with: .color(LP.mint.opacity(0.85)), lineWidth: 2.2)
+            context.stroke(shown, with: .color(LP.mint.opacity(0.85 * alphaMul)), lineWidth: 2.2)
             if !reduceMotion {
                 let breath = 0.5 + 0.5 * sin(clock * 1.6)
-                context.stroke(shield, with: .color(LP.mint.opacity(0.20 + 0.18 * breath)),
+                context.stroke(shown, with: .color(LP.mint.opacity((0.20 + 0.18 * breath) * alphaMul)),
                                style: StrokeStyle(lineWidth: 6 + 3 * breath, lineCap: .round))
             }
         } else {
-            context.stroke(shield, with: .color(ink.opacity(0.3)),
+            context.stroke(shown, with: .color(ink.opacity(0.3 * alphaMul)),
                            style: StrokeStyle(lineWidth: 1.4, dash: [4, 6]))
         }
-        // 层上的守卫节点：一颗节点一份规则组，都是真的（内置列表 + 自加列表合并成节点数）。
+        // 层上的守卫节点：一颗节点一份规则组。中间那格让给盾上的开关。
         let guards = min(9, max(3, engine.adblockRuleCount / 400 + 3))
         for index in 0..<guards {
             let t = (Double(index) + 0.5) / Double(guards)
+            if abs(t - 0.5) < 0.01 { continue }
             let point = g.shieldPoint(t)
             let pulse: Double = reduceMotion ? 1 : 1 + 0.2 * sin(clock * 2.0 + Double(index) * 1.3)
+            let shade = enabled ? LP.mint : ink.opacity(0.5)
             context.fill(circle(point, enabled ? 4.2 * pulse : 3),
-                         with: .color(enabled ? LP.mint : ink.opacity(0.5)))
+                         with: .color(shade.opacity(Double(alphaMul))))
         }
 
         // 这台 Mac 在下方接住干净的流量。
@@ -164,20 +185,38 @@ struct LPPurifyMap: View {
             .accessibilityLabel("净化层，\(enabled ? "守护中" : "未开启")")
     }
 
-    /// 上半：两个大数字 + 拦截分类。分类来自净化包（内置 + 导入），不是编出来的口号。
-    private func stats(_ g: LPPurifyGeometry) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 0) {
-                stat("\(status.blocked)", "次拦截", color: LP.danger)
-                Rectangle().fill(LP.line).frame(width: 1, height: 46)
-                stat("\(engine.adblockRuleCount)", "条净化规则", color: LP.mint)
-                Rectangle().fill(LP.line).frame(width: 1, height: 46)
-                stat("\(recentBlocked.count)", "条最近拦截", color: LP.text)
-            }
-            .frame(width: 460, height: 60)
-            categoryRow
+    /// 盾上的开关：净化层本身就是开关。拨它，盾当场成形或消散。
+    private func shieldSwitch(_ g: LPPurifyGeometry) -> some View {
+        let apex = g.shieldPoint(0.5)
+        return VStack(spacing: 5) {
+            LPSwitch(isOn: Binding(
+                get: { enabled },
+                set: { on in
+                    toggleAt = Date()
+                    engine.setAdBlockEnabled(on)
+                }
+            ), width: 46)
+            Text(enabled ? "守护中" : "未开启")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(enabled ? LP.mint : LP.textTertiary)
         }
-        .position(x: g.size.width / 2, y: 104)
+        .position(x: apex.x, y: apex.y - 6)
+        .help(running ? "开启或关闭净化层" : "本地服务未运行，先在 Leapin 星球接管网络")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("净化层开关")
+        .accessibilityValue(enabled ? "守护中" : "未开启")
+    }
+
+    /// 大数字浮在空间里：左上是拦下的次数（有拦截才示警），右上是守着这层的规则数。
+    private func floatingStats(_ g: LPPurifyGeometry) -> some View {
+        ZStack {
+            stat("\(status.blocked)", "次拦截", color: status.blocked > 0 ? LP.danger : LP.textTertiary)
+                .position(x: 132, y: 92)
+            stat("\(engine.adblockRuleCount)", "条净化规则", color: LP.mint)
+                .position(x: g.size.width - 132, y: 92)
+            categoryRow
+                .position(x: g.size.width / 2, y: 148)
+        }
         .allowsHitTesting(false)
     }
 
@@ -213,7 +252,7 @@ struct LPPurifyMap: View {
     private func stat(_ value: String, _ label: String, color: Color) -> some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.system(size: 26, weight: .semibold, design: .monospaced))
+                .font(.system(size: 28, weight: .semibold, design: .monospaced))
                 .foregroundStyle(color)
                 .contentTransition(.numericText())
                 .monospacedDigit()
@@ -221,7 +260,6 @@ struct LPPurifyMap: View {
                 .font(.system(size: 12))
                 .foregroundStyle(LP.textSecondary)
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// 右侧：最近被拦下的域名——净化的证据，不是口号。
@@ -243,56 +281,43 @@ struct LPPurifyMap: View {
         }
     }
 
-    /// 底部指挥台：总开关 + 净化包 + 管理入口。
-    private func controls(_ g: LPPurifyGeometry) -> some View {
-        HStack(spacing: 14) {
-            Toggle("去广告", isOn: Binding(
-                get: { enabled },
-                set: { engine.setAdBlockEnabled($0) }
-            ))
-            .toggleStyle(.switch)
-            .disabled(!running)
-            .help(running ? "开启或关闭净化层" : "本地服务未运行，先在 Leapin 星球接管网络")
-
-            Button {
+    /// 底部三枚浮空的包管理 chips。开关已经住在盾上了。
+    private func packChips(_ g: LPPurifyGeometry) -> some View {
+        HStack(spacing: 8) {
+            packChip("导入净化包", icon: "square.and.arrow.down", disabled: false, help: "导入 JSON 净化包：自定义拦截分类与 URL 清理参数") {
                 showPackImporter = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.and.arrow.down")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("导入净化包")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(LP.accent)
             }
-            .buttonStyle(.plain)
-            .help("导入 JSON 净化包：自定义拦截分类与 URL 清理参数")
-
-            Button {
+            packChip("恢复内置", icon: "arrow.uturn.backward", disabled: app.purifyPackCount == 0,
+                     help: "移除导入的净化包，回到内置分类") {
                 app.resetPurifyPacks()
-            } label: {
-                Text("恢复内置")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LP.textSecondary)
             }
-            .buttonStyle(.plain)
-            .disabled(app.purifyPackCount == 0)
-            .help("移除导入的净化包，回到内置分类")
-
-            Text(app.purifyPackCount == 0 ? "净化包：内置" : "净化包：内置 + \(app.purifyPackCount) 个导入")
-                .font(.system(size: 12))
-                .foregroundStyle(LP.textSecondary)
-
-            Button("管理规则与白名单") { app.go(to: .adblock) }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(LP.accent)
+            packChip("管理规则与白名单", icon: "slider.horizontal.3", disabled: false, help: "净化规则与例外清单") {
+                app.go(to: .adblock)
+            }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
-        .background(RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous).fill(LP.sheet))
-        .overlay(RoundedRectangle(cornerRadius: LPRadius.control, style: .continuous).strokeBorder(LP.line, lineWidth: 1))
-        .position(x: g.size.width / 2, y: g.size.height - 40)
+        .position(x: g.size.width / 2, y: g.size.height - 36)
+    }
+
+    private func packChip(_ title: String, icon: String, disabled: Bool, help: String,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(disabled ? LP.textTertiary : LP.text)
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+            .background(Capsule().fill(LP.sheet.opacity(0.9)))
+            .overlay(Capsule().strokeBorder(disabled ? LP.line : LP.lineStrong, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(help)
+        .accessibilityLabel(title)
     }
 
     // MARK: 喂数据

@@ -53,7 +53,7 @@ public final class PurifyClassifier: @unchecked Sendable {
                 "phish", "malware", "botnet", "exploit", "c2server", "ransomware",
             ]),
             PurifyPack.Category(name: "追踪", patterns: [
-                "google-analytics.com", "googletagmanager.com", "googletagservices.com",
+                "tracker", "google-analytics.com", "googletagmanager.com", "googletagservices.com",
                 "*.clarity.ms", "mixpanel.com", "segment.io", "segment.com", "amplitude.com",
                 "appsflyer.com", "adjust.com", "branch.io", "umeng.com", "sensorsdata", "growingio",
                 "hotjar.com", "fullstory.com", "ptengine", "graph.facebook.com",
