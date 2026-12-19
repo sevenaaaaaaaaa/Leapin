@@ -6,10 +6,10 @@
 
 用户对「发布」的定义是固定的。每次发布必须同时完成：
 
-1. **构建三个平台**：macOS（App + CLI）、iOS（未签名 IPA）、Android（已签名 APK）。
+1. **构建四个平台**：macOS（App + CLI）、Windows（x64 + arm64 桌面端 + CLI）、iOS（未签名 IPA）、Android（已签名 APK）。
 2. **更新本机 App**：把 `/Applications/Leapin.app` 换成新构建，并核对版本号确实变了。
 3. **打 tag 发布**：`v<版本>` 推上去，等 CI 构建并把产物挂到 GitHub Release。
-4. **把三个安装包交给用户**：`Leapin-<版本>-macOS.zip`、`LeapinMobile-<版本>-unsigned.ipa`、`LeapinMobile-Android-<版本>.apk`，并说明各自怎么装。
+4. **把安装包交给用户**：`Leapin-<版本>-macOS.zip`、`Leapin-<版本>-Windows-x64.zip`（及 `arm64.zip`）、`LeapinMobile-<版本>-unsigned.ipa`、`LeapinMobile-Android-<版本>.apk`，并说明各自怎么装。
 
 只做构建不更新本机、或发版了却没把包交出来，都算没发完。
 

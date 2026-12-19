@@ -154,6 +154,18 @@ jobs:
           cp "$APK" "dist/LeapinMobile-Android-${MVER:-1.0}.apk"
           ls -lh dist/*.apk
 
+      # --- Windows (x64 + arm64) -------------------------------------------
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Test & build Windows packages
+        run: |
+          set -euo pipefail
+          (cd Windows && go test -v ./...)
+          LEAPIN_VERSION="${{ steps.version.outputs.version }}" ./scripts/build-windows.sh all
+          ls -lh dist/Leapin-*-Windows-*.zip
+
       - name: Checksums
         run: |
           set -euo pipefail
@@ -185,6 +197,8 @@ jobs:
           files: |
             dist/Leapin-${{ steps.version.outputs.version }}-macOS.zip
             dist/leapin-${{ steps.version.outputs.version }}-macOS-cli.tar.gz
+            dist/Leapin-${{ steps.version.outputs.version }}-Windows-x64.zip
+            dist/Leapin-${{ steps.version.outputs.version }}-Windows-arm64.zip
             dist/LeapinMobile-*-unsigned.ipa
             dist/LeapinMobile-Android-*.apk
             dist/SHA256SUMS.txt

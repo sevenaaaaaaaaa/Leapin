@@ -90,3 +90,25 @@ jobs:
         # stops growing gets a stack sample of the stuck process before the run is
         # killed — the next hang should explain itself instead of costing a day.
         run: ./scripts/ci-test.sh
+
+  windows:
+    name: Build & test Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Go unit & integration tests
+        working-directory: Windows
+        run: go test -v -race ./...
+
+      - name: Build Windows binaries (x64 & arm64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/build-windows.sh all
+          ls -lh dist/Leapin-*-Windows-*.zip

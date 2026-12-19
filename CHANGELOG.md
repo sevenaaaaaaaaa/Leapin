@@ -2,6 +2,18 @@
 
 面向使用者写的：这一版能看到什么、变了什么、哪里还不行。
 
+## 1.22.0 · 2026-12-19
+
+新增 **Leapin for Windows**（x64 与 arm64）：零外部运行依赖的独立 Windows 桌面应用与命令行工具。
+
+### 新增
+
+- **Windows 独立桌面端（`Leapin.exe`）与 CLI（`leapin-cli.exe`）**：纯 Go 标准库实现，内嵌纸墨朱红「三星球星域」Web UI（Leapin 体验 / 净化护盾 / 融合内网），原生 Win32 系统托盘与 Edge/Chrome App 模式桌面窗口。
+- **完整代理与分流引擎**：本地混合端口 `7890`（HTTP CONNECT / SOCKS5 / 明文 HTTP）+ 独立 `7891`/`7892` 端口；支持 DIRECT / HTTP(S) / SOCKS5 / Shadowsocks AEAD (AES-256-GCM, AES-128-GCM, ChaCha20-IETF-Poly1305) / Trojan；支持 Clash YAML / Surge INI / JSON / Base64 URI 订阅导入导出。
+- **净化护盾与隐私 DNS**：内置 `leapin-ads.txt` 起步名单、ABP + hosts 反转标签 Trie、白名单；本地 `5354` UDP+TCP DNS 支持 DoH / DoT / UDP / Fake-IP。
+- **Windows 系统代理与控制面**：WinINET 注册表 + 即时广播刷新（退出自动关闭不残留），登录自启开关；完整兼容 `/v1/*` 控制面与 SSE 事件流，可直接与 iOS / Android 手机端配对。
+- **构建与发布流水线**：新增 `./scripts/build-windows.sh`、GitHub Actions `windows-latest` CI 校验，以及 Release 自动打包 `Leapin-<版本>-Windows-x64.zip` / `arm64.zip`。
+
 ## 1.16.0 · 2026-11-24
 
 四页、两处常驻面与图标收口到同一条「路」。功能没变，改的是「一件事出现在哪、按什么顺序看」。

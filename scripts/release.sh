@@ -1,5 +1,5 @@
 #!/bin/bash
-# 一次发布做完四件事：构建三端 → 更新本机 App → 打 tag 发版 → 交付三个安装包。
+# 一次发布做完四件事：构建四端（macOS / Windows / iOS / Android）→ 更新本机 App → 打 tag 发版 → 交付各平台安装包。
 #
 #   ./scripts/release.sh 1.10.1          # 交互确认后推送发版
 #   ./scripts/release.sh 1.10.1 --yes    # 不询问（用于无人值守）
@@ -36,7 +36,7 @@ CURRENT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString
 check_environment() {
     say "检查前置条件"
 
-    [[ -d .git ]] || die "不在仓库根目录"
+    [[ -e .git ]] || die "不在仓库根目录"
     ok "git 仓库"
 
     command -v xcodebuild >/dev/null || die "找不到 xcodebuild（需要 Xcode 26+）"
@@ -54,6 +54,9 @@ check_environment() {
     command -v gh >/dev/null || die "找不到 gh（GitHub CLI）"
     gh auth status >/dev/null 2>&1 || die "gh 未登录"
     ok "gh 已登录"
+
+    command -v go >/dev/null || die "找不到 go（构建 Windows 版需要 Go 1.23+）"
+    ok "$(go version | awk '{print $3}')"
 
     local java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
     [[ -x "${java_home}/bin/java" ]] || die "找不到 JDK 17（设置 JAVA_HOME 或 brew install openjdk@17）"
@@ -129,6 +132,13 @@ install_local() {
     ok "/Applications/Leapin.app 已是 ${installed}，已启动"
 }
 
+# ---------------------------------------------------------------- Windows
+build_windows() {
+    say "构建 Windows（x64 + arm64）"
+    LEAPIN_VERSION="${VERSION}" bash ./scripts/build-windows.sh all
+    ok "Windows 完成（dist/Leapin-${VERSION}-Windows-x64.zip, arm64.zip）"
+}
+
 # ---------------------------------------------------------------- 移动端
 build_mobile() {
     say "构建 iOS IPA"
@@ -179,17 +189,20 @@ publish() {
 
 # ---------------------------------------------------------------- 交付
 handover() {
-    say "给用户的三个安装包"
+    say "给用户的各平台安装包"
     if [[ "$NO_PUSH" == "1" || "$CHECK_ONLY" == "1" ]]; then
         echo "  （未发版，以下为本地产物）"
     fi
     echo "  macOS   : ${ROOT}/dist/Leapin-${VERSION}-macOS.zip"
+    echo "  Windows : ${ROOT}/dist/Leapin-${VERSION}-Windows-x64.zip"
+    echo "  Win ARM : ${ROOT}/dist/Leapin-${VERSION}-Windows-arm64.zip"
     echo "  iOS     : $(ls "${ROOT}"/dist/*.ipa | tail -1)"
     echo "  Android : $(ls "${ROOT}"/dist/*.apk | tail -1)"
     cat <<'TXT'
 
   安装方式：
     macOS  —— 解压后把 Leapin.app 拖进「应用程序」；首次打开被拦截时右键 → 打开
+    Windows—— 解压后直接双击 Leapin.exe（首次如遇 SmartScreen 点「更多信息 → 仍要运行」）
     iOS    —— AltStore / Sideloadly，用你自己的 Apple ID 签名后安装
     Android—— 允许「安装未知来源应用」后直接安装（可直接覆盖升级）
 TXT
@@ -209,6 +222,7 @@ fi
 bump_version
 build_macos
 install_local
+build_windows
 build_mobile
 package_artifacts
 

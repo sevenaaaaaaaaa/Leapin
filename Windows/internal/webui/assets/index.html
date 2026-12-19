@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leapin — One leap. No detour.</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="shell">
+    <!-- Left Navigation Rail -->
+    <aside class="rail">
+      <div class="brand" id="btn-home" title="回到星域总览">
+        <div class="brand-mark">L</div>
+        <div class="brand-meta">
+          <div class="brand-name">Leapin</div>
+          <div class="brand-sub">Windows <span id="ver-badge">—</span></div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="starfield">
+          <span class="dot dot-ink"></span>
+          <span>星域总览</span>
+        </button>
+        <button class="nav-item" data-view="leapin">
+          <span class="dot dot-accent"></span>
+          <span>Leapin · 体验</span>
+        </button>
+        <button class="nav-item" data-view="purify">
+          <span class="dot dot-mint"></span>
+          <span>净化 · 护盾</span>
+        </button>
+        <button class="nav-item" data-view="fuse">
+          <span class="dot dot-amber"></span>
+          <span>融合 · 内网</span>
+        </button>
+        <div class="nav-sep"></div>
+        <button class="nav-item" data-view="activity">
+          <span class="nav-icon">≈</span>
+          <span>网络活动 & 抓包</span>
+        </button>
+        <button class="nav-item" data-view="diagnose">
+          <span class="nav-icon">?</span>
+          <span>为什么 · 排障</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙</span>
+          <span>设置 & 配对</span>
+        </button>
+      </nav>
+
+      <div class="rail-footer">
+        <div class="status-card">
+          <div class="status-row">
+            <span class="label">引擎</span>
+            <span id="rail-engine" class="mono badge-off">已停止</span>
+          </div>
+          <div class="status-row">
+            <span class="label">混合端口</span>
+            <span id="rail-port" class="mono">127.0.0.1:7890</span>
+          </div>
+          <div class="status-row">
+            <span class="label">活动连接</span>
+            <span id="rail-conns" class="mono">0</span>
+          </div>
+        </div>
+        <button id="btn-theme" class="btn-ghost full">切换深/浅色纸面</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main">
+      <!-- Top Editorial Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title" class="page-title">星域</h1>
+          <span id="page-quote" class="tagline">One leap. No detour.</span>
+        </div>
+
+        <form id="quick-ask-form" class="ask-box">
+          <input id="quick-ask-input" type="text" placeholder="输入域名立即诊断：它走哪条路、是否被拦截、DNS 如何解析…" autocomplete="off" />
+          <button type="submit" class="btn-subtle">诊断</button>
+        </form>
+
+        <div class="topbar-actions">
+          <button id="btn-reload" class="btn-subtle" title="热重载规则与配置">重载</button>
+          <button id="btn-sysproxy" class="btn-primary">
+            <span class="pulse-dot"></span>
+            <span id="sysproxy-label">开启系统代理</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Views -->
+      <div class="stage">
+        <!-- 1. Starfield (God View) -->
+        <section id="view-starfield" class="view active">
+          <div class="starfield-wrap">
+            <canvas id="star-canvas"></canvas>
+            <div class="star-overlay-top">
+              <div class="ink-band">
+                <div class="ink-metric">
+                  <div class="ink-k">代理链路</div>
+                  <div class="ink-v mono" id="sf-proxied">0</div>
+                </div>
+                <div class="ink-metric">
+                  <div class="ink-k">已净化拦截</div>
+                  <div class="ink-v mono mint-text" id="sf-blocked">0</div>
+                </div>
+                <div class="ink-metric">
+                  <div class="ink-k">本地直连</div>
+                  <div class="ink-v mono" id="sf-direct">0</div>
+                </div>
+                <div class="ink-metric">
+                  <div class="ink-k">累计流量</div>
+                  <div class="ink-v mono" id="sf-traffic">0 B</div>
+                </div>
+                <div class="ink-metric">
+                  <div class="ink-k">规则 / 去广告</div>
+                  <div class="ink-v mono" id="sf-counts">0 / 0</div>
+                </div>
+              </div>
+            </div>
+            <div class="star-hint">拖拽旋转星域视角 · 双击复位 · 点击任意星球进入内部工作台</div>
+          </div>
+        </section>
+
+        <!-- 2. Leapin Planet (Network Experience) -->
+        <section id="view-leapin" class="view">
+          <div class="grid-2">
+            <div class="sheet">
+              <div class="sheet-head">
+                <h2>策略组与出站</h2>
+                <button id="btn-test-nodes" class="btn-subtle">测速全部节点</button>
+              </div>
+              <div id="policies-container" class="stack"></div>
+            </div>
+
+            <div class="sheet">
+              <div class="sheet-head">
+                <h2>导入订阅 / 配置</h2>
+                <div class="btn-group">
+                  <button id="btn-export-clash" class="btn-ghost">导出 Clash</button>
+                  <button id="btn-export-surge" class="btn-ghost">导出 Surge</button>
+                </div>
+              </div>
+              <p class="muted">支持 Clash YAML、Surge INI、Leapin JSON 或 Base64/明文 URI（ss://、trojan://、http://、socks5://）。可先预检兼容性，再一键启用。</p>
+              <textarea id="import-text" rows="7" class="mono-input" placeholder="粘贴 Clash YAML / Surge 配置 / 节点订阅内容…"></textarea>
+              <div class="row-actions">
+                <button id="btn-import-check" class="btn-subtle">预检解析</button>
+                <button id="btn-import-apply" class="btn-primary">导入并启用</button>
+              </div>
+              <div id="import-report" class="report-box hidden"></div>
+            </div>
+          </div>
+
+          <div class="sheet mt-16">
+            <div class="sheet-head">
+              <h2>节点列表</h2>
+              <span class="muted mono" id="nodes-summary">0 个节点</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>名称</th><th>协议</th><th>服务器</th><th>所属策略组</th><th>延迟</th></tr>
+                </thead>
+                <tbody id="nodes-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="sheet mt-16">
+            <div class="sheet-head">
+              <h2>分流规则</h2>
+              <div class="row-inline">
+                <input id="new-rule-input" type="text" placeholder="例如：DOMAIN-SUFFIX,github.com,PROXY" class="mono-input sm" />
+                <button id="btn-add-rule" class="btn-subtle">前置添加</button>
+              </div>
+            </div>
+            <div class="table-wrap max-h">
+              <table>
+                <thead>
+                  <tr><th>类型</th><th>匹配值</th><th>策略</th><th>操作</th></tr>
+                </thead>
+                <tbody id="rules-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Purify Planet (AdBlock & Privacy DNS) -->
+        <section id="view-purify" class="view">
+          <div class="purify-hero">
+            <button id="shield-switch" class="shield-orb active" title="点击切换净化护盾">
+              <div class="shield-ring"></div>
+              <div class="shield-core">
+                <div class="shield-icon">✦</div>
+                <div id="shield-state" class="shield-label">护盾已开启</div>
+                <div id="shield-count" class="shield-sub mono">0 条过滤规则</div>
+              </div>
+            </button>
+            <div class="purify-info">
+              <div class="sheet">
+                <div class="sheet-head"><h2>域名命中测试</h2></div>
+                <div class="row-inline">
+                  <input id="adblock-test-input" type="text" placeholder="doubleclick.net" class="mono-input" />
+                  <button id="btn-adblock-test" class="btn-primary">测试</button>
+                </div>
+                <div id="adblock-test-out" class="report-box hidden"></div>
+              </div>
+              <div class="sheet mt-16">
+                <div class="sheet-head"><h2>隐私 DNS（DoH / DoT / Fake-IP）</h2></div>
+                <div class="form-grid">
+                  <label>模式
+                    <select id="dns-mode">
+                      <option value="doh">DoH (HTTPS 加密)</option>
+                      <option value="dot">DoT (TLS 加密)</option>
+                      <option value="udp">UDP 上游</option>
+                      <option value="system">系统 DNS</option>
+                    </select>
+                  </label>
+                  <label>本地监听端口
+                    <input id="dns-port" type="number" class="mono-input" />
+                  </label>
+                  <label class="span-2">上游地址（每行一个）
+                    <textarea id="dns-upstreams" rows="3" class="mono-input"></textarea>
+                  </label>
+                  <label class="checkbox-row span-2">
+                    <input id="dns-fakeip" type="checkbox" /> 启用 Fake-IP（198.18.0.0/15）
+                  </label>
+                </div>
+                <div class="row-actions">
+                  <button id="btn-save-dns" class="btn-primary">保存并应用 DNS</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2 mt-16">
+            <div class="sheet">
+              <div class="sheet-head"><h2>自定义拦截规则（ABP / Hosts）</h2></div>
+              <textarea id="adblock-custom" rows="6" class="mono-input" placeholder="||ads.example.com^&#10;0.0.0.0 tracker.example.org"></textarea>
+            </div>
+            <div class="sheet">
+              <div class="sheet-head"><h2>白名单域名（每行一个）</h2></div>
+              <textarea id="adblock-allow" rows="6" class="mono-input" placeholder="example.com"></textarea>
+            </div>
+          </div>
+          <div class="row-actions mt-12">
+            <button id="btn-save-adblock" class="btn-primary">保存净化规则</button>
+          </div>
+        </section>
+
+        <!-- 4. Fuse Planet (Home / Company / Bookmarks / Tools) -->
+        <section id="view-fuse" class="view">
+          <div class="grid-2">
+            <div class="sheet">
+              <div class="sheet-head">
+                <h2>回家资源（精确主机直连）</h2>
+              </div>
+              <p class="muted">绑定家庭 NAS / Tailscale 设备地址，仅该主机走本地直连，不影响其他流量。</p>
+              <div class="form-inline">
+                <input id="home-name" type="text" placeholder="名称（如 家庭 NAS）" />
+                <input id="home-host" type="text" placeholder="主机或 IP（如 100.64.0.2）" class="mono-input" />
+                <input id="home-port" type="number" placeholder="端口" value="443" class="mono-input xs" />
+                <select id="home-proto">
+                  <option value="https">HTTPS</option>
+                  <option value="http">HTTP</option>
+                  <option value="smb">SMB</option>
+                  <option value="ssh">SSH</option>
+                </select>
+                <button id="btn-add-home" class="btn-primary">绑定</button>
+              </div>
+              <div id="home-list" class="stack mt-12"></div>
+            </div>
+
+            <div class="sheet">
+              <div class="sheet-head">
+                <h2>公司内网接入</h2>
+              </div>
+              <p class="muted">配置办公网精确主机直连，与系统 VPN / 企业客户端共存，不接管全局网段。</p>
+              <div class="form-inline">
+                <input id="co-name" type="text" placeholder="公司名称" />
+                <input id="co-hosts" type="text" placeholder="内网主机（逗号分隔，如 git.corp.internal）" class="mono-input" />
+                <button id="btn-add-company" class="btn-primary">添加</button>
+              </div>
+              <div id="company-list" class="stack mt-12"></div>
+            </div>
+          </div>
+
+          <div class="sheet mt-16">
+            <div class="sheet-head">
+              <h2>外部工具与致谢（本机自动探测）</h2>
+              <button id="btn-refresh-tools" class="btn-subtle">重新扫描 PATH</button>
+            </div>
+            <div id="tools-list" class="tools-grid"></div>
+          </div>
+        </section>
+
+        <!-- 5. Activity & Capture -->
+        <section id="view-activity" class="view">
+          <div class="sheet">
+            <div class="sheet-head">
+              <h2>实时连接与历史流</h2>
+              <span class="muted mono" id="conn-count-label">0 条</span>
+            </div>
+            <div class="table-wrap max-h">
+              <table>
+                <thead>
+                  <tr><th>状态</th><th>目标</th><th>策略</th><th>出站</th><th>命中规则</th><th>流量</th><th>耗时</th></tr>
+                </thead>
+                <tbody id="conns-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="sheet mt-16">
+            <div class="sheet-head">
+              <h2>HTTP / 拦截抓包（自动脱敏）</h2>
+              <div class="btn-group">
+                <button id="btn-export-har" class="btn-subtle">导出 HAR</button>
+                <button id="btn-clear-captures" class="btn-ghost">清空</button>
+              </div>
+            </div>
+            <div class="table-wrap max-h">
+              <table>
+                <thead>
+                  <tr><th>方法</th><th>状态</th><th>URL</th><th>策略 / 出站</th><th>耗时</th></tr>
+                </thead>
+                <tbody id="captures-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. Why / Diagnose -->
+        <section id="view-diagnose" class="view">
+          <div class="sheet">
+            <div class="sheet-head"><h2>为什么走这条路 · 一站式诊断</h2></div>
+            <div class="row-inline">
+              <input id="diag-host" type="text" placeholder="输入域名或 URL（如 api.github.com 或 https://example.com）" class="mono-input" />
+              <input id="diag-port" type="number" value="443" class="mono-input xs" />
+              <button id="btn-run-diag" class="btn-primary">开始诊断</button>
+            </div>
+            <div id="diag-results" class="grid-3 mt-16">
+              <div class="diag-card">
+                <div class="diag-title">分流决策（Explain）</div>
+                <pre id="diag-explain" class="mono-pre">等待诊断…</pre>
+              </div>
+              <div class="diag-card">
+                <div class="diag-title">DNS 追踪（Trace）</div>
+                <pre id="diag-dns" class="mono-pre">等待诊断…</pre>
+              </div>
+              <div class="diag-card">
+                <div class="diag-title">HTTP 代理探针（Probe）</div>
+                <pre id="diag-probe" class="mono-pre">等待诊断…</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. Settings & Phone Pairing -->
+        <section id="view-settings" class="view">
+          <div class="grid-2">
+            <div class="sheet">
+              <div class="sheet-head"><h2>端口与运行设置</h2></div>
+              <div class="form-grid">
+                <label>混合代理端口（HTTP + SOCKS5）<input id="set-mixed" type="number" class="mono-input" /></label>
+                <label>独立 HTTP 端口<input id="set-http" type="number" class="mono-input" /></label>
+                <label>独立 SOCKS5 端口<input id="set-socks" type="number" class="mono-input" /></label>
+                <label>控制面端口<input id="set-control" type="number" class="mono-input" /></label>
+                <label class="span-2">系统代理绕过列表（分号分隔）
+                  <input id="set-bypass" type="text" class="mono-input" />
+                </label>
+                <label class="checkbox-row"><input id="set-lan" type="checkbox" /> 允许局域网连接代理</label>
+                <label class="checkbox-row"><input id="set-capture" type="checkbox" /> 记录 HTTP 抓包</label>
+                <label class="checkbox-row"><input id="set-autostart" type="checkbox" /> Windows 登录时自动启动（托盘常驻）</label>
+              </div>
+              <div class="row-actions">
+                <button id="btn-save-settings" class="btn-primary">保存设置</button>
+              </div>
+            </div>
+
+            <div class="sheet">
+              <div class="sheet-head"><h2>手机端控制面配对（iOS / Android）</h2></div>
+              <p class="muted">在同一局域网下，可在 Leapin Mobile（iOS / Android）中填入以下地址与控制令牌，查看并控制这台 Windows 上的 Leapin。</p>
+              <div id="pairing-box" class="kv-list"></div>
+              <div class="row-actions">
+                <button id="btn-copy-token" class="btn-subtle">复制 Control Token</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="sheet mt-16">
+            <div class="sheet-head">
+              <h2>运行日志（已自动脱敏）</h2>
+              <button id="btn-refresh-logs" class="btn-subtle">刷新日志</button>
+            </div>
+            <pre id="logs-pre" class="mono-pre logs-box"></pre>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

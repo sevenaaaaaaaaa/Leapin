@@ -6,7 +6,7 @@
 
 macOS 网络工作台：总览小组件、六类场景、订阅预检与转换、原生 / Mihomo 内核、规则分流、去广告、抓包、SSH、NAS、Tailscale 家庭资源、公司内网与本地网络书签。
 
-> v1 为 macOS 原生 App（SwiftUI）+ 跨平台核心库（SwiftPM）。iOS 端已提供**手机控制台**（`Mobile/`，构建出 `dist/LeapinMobile-1.0-unsigned.ipa`）：查看状态、连接、策略，执行重载/切换/诊断。手机上的系统级接管仍需 NetworkExtension 权限，见 [docs/MOBILE.md](docs/MOBILE.md)。
+> v1 桌面端支持 **macOS**（原生 SwiftUI，`Sources/`）与 **Windows**（纯 Go 核心 + 内嵌三星球桌面 UI + Win32 系统托盘 + CLI，`Windows/`，构建出 `dist/Leapin-<版本>-Windows-x64.zip` / `arm64.zip`，见 [docs/WINDOWS.md](docs/WINDOWS.md)）。移动端已提供 iOS（`Mobile/`）与 Android（`Android/`），见 [docs/MOBILE.md](docs/MOBILE.md) 与 [docs/ANDROID.md](docs/ANDROID.md)。
 >
 > **v1.8 起由 TouchFlow 更名为 Leapin**；旧数据目录、设备身份与 CA 会自动迁移（见 [docs/BRAND.md](docs/BRAND.md)）。
 
@@ -143,7 +143,9 @@ Sources/LeapinApp             SwiftUI 界面
 Sources/leapin                    命令行
 Mobile/                            iOS 控制台（Xcode 工程，不参与 SwiftPM 包）
 Android/                           Android 控制台（Gradle 工程）
+Windows/                           Windows 独立桌面端与 CLI（纯 Go，零第三方依赖）
 docs/ARCHITECTURE.md             契约与设计
+docs/WINDOWS.md                  Windows 端：构建、安装、托盘与系统代理
 docs/MOBILE.md                    移动端：构建、安装、限制
 docs/ANDROID.md                   Android：构建、安装、限制
 docs/RELEASE.md                   发版清单
