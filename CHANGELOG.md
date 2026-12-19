@@ -12,7 +12,7 @@
 - **完整代理与分流引擎**：本地混合端口 `7890`（HTTP CONNECT / SOCKS5 / 明文 HTTP）+ 独立 `7891`/`7892` 端口；支持 DIRECT / HTTP(S) / SOCKS5 / Shadowsocks AEAD (AES-256-GCM, AES-128-GCM, ChaCha20-IETF-Poly1305) / Trojan；支持 Clash YAML / Surge INI / JSON / Base64 URI 订阅导入导出。
 - **净化护盾与隐私 DNS**：内置 `leapin-ads.txt` 起步名单、ABP + hosts 反转标签 Trie、白名单；本地 `5354` UDP+TCP DNS 支持 DoH / DoT / UDP / Fake-IP。
 - **Windows 系统代理与控制面**：WinINET 注册表 + 即时广播刷新（退出自动关闭不残留），登录自启开关；完整兼容 `/v1/*` 控制面与 SSE 事件流，可直接与 iOS / Android 手机端配对。
-- **构建与发布流水线**：新增 `./scripts/build-windows.sh`、GitHub Actions `windows-latest` CI 校验，以及 Release 自动打包 `Leapin-<版本>-Windows-x64.zip` / `arm64.zip`。
+- **构建与发布流水线**：新增 `./scripts/build-windows.sh`、GitHub Actions `windows-latest` CI 校验，以及 Release 自动打包 Windows 安装包（`Leapin-<版本>-Windows-x64-Setup.exe` / `arm64-Setup.exe`，支持桌面/开始菜单快捷方式、用户 `PATH`、覆盖升级与标准卸载）及绿色便携包（`.zip`）。
 
 ## 1.16.0 · 2026-11-24
 

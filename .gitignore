@@ -28,6 +28,9 @@ Android/local.properties
 Android/keystore.properties
 Android/*.jks
 
+# Windows: temporary embedded installer payload generated during build-windows.sh
+Windows/cmd/leapin-setup/payload.zip
+
 # ─── gh-ops 隐私闸门（本机自动生成；删掉这段就不再有仓库内可见的规则）───
 # 依据：~/.qclaw/workspace/SOUL.md「Private things stay private. Period.」
 # 这些内容永远不进仓库：密钥 / 令牌 / 服务器凭据 / 用户数据

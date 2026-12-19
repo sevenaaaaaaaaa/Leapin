@@ -3,7 +3,9 @@
 独立运行的 Windows 桌面版与命令行工具：零外部运行依赖、单包绿色解压即用，与 macOS 版共享同一套规则语法、`/v1` 控制面契约与三星球视觉工作台。
 
 - 架构：`Windows/`（纯 Go 标准库，零第三方依赖，支持 `amd64` 与 `arm64`）
-- 产物：`dist/Leapin-<版本>-Windows-x64.zip`（内含 `Leapin.exe` 桌面端与 `leapin-cli.exe` CLI）
+- 产物：
+  - 安装包：`dist/Leapin-<版本>-Windows-x64-Setup.exe` / `Leapin-<版本>-Windows-arm64-Setup.exe`（图形安装向导，自动创建桌面/开始菜单快捷方式、加入用户 `PATH`、注册「设置 → 应用」标准卸载，支持覆盖升级与 `/S` 静默安装）
+  - 绿色便携包：`dist/Leapin-<版本>-Windows-x64.zip` / `Leapin-<版本>-Windows-arm64.zip`（内含 `Leapin.exe` 桌面端与 `leapin-cli.exe` CLI）
 - 配置目录：`%APPDATA%\Leapin`（可用 `LEAPIN_PROFILE_ROOT` 环境变量覆盖）
 
 ## 核心能力
@@ -37,6 +39,15 @@
 ```
 
 ## 安装与使用
+
+### 方式一：安装包（推荐）
+
+1. 双击运行 `Leapin-<版本>-Windows-x64-Setup.exe`（ARM64 设备选 `arm64-Setup.exe`）。
+2. 如首次触发 Windows SmartScreen，点击「更多信息 → 仍要运行」。
+3. 点击「是」安装到 `%LOCALAPPDATA%\Programs\Leapin`（无需管理员权限，旧版会自动覆盖升级），自动创建桌面与开始菜单快捷方式、注册到 Windows「设置 → 应用」卸载列表，并把 `leapin-cli.exe` 目录加入用户 `PATH`。
+4. 卸载时可在「设置 → 应用」或开始菜单点击「卸载 Leapin」，卸载器会自动关闭系统代理并清理开机自启。
+
+### 方式二：绿色便携包
 
 1. 解压 `Leapin-<版本>-Windows-x64.zip` 到任意目录（例如 `C:\Program Files\Leapin\` 或用户目录）。
 2. 双击 `Leapin.exe` 启动，桌面窗口会自动打开，右下角托盘出现 Leapin 图标。

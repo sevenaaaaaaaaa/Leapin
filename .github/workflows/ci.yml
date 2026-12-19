@@ -111,4 +111,4 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/build-windows.sh all
-          ls -lh dist/Leapin-*-Windows-*.zip
+          ls -lh dist/Leapin-*-Windows-*-Setup.exe dist/Leapin-*-Windows-*.zip

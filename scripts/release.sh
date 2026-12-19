@@ -134,9 +134,9 @@ install_local() {
 
 # ---------------------------------------------------------------- Windows
 build_windows() {
-    say "构建 Windows（x64 + arm64）"
+    say "构建 Windows（x64 + arm64 安装包与便携包）"
     LEAPIN_VERSION="${VERSION}" bash ./scripts/build-windows.sh all
-    ok "Windows 完成（dist/Leapin-${VERSION}-Windows-x64.zip, arm64.zip）"
+    ok "Windows 完成（Setup.exe 与便携 zip）"
 }
 
 # ---------------------------------------------------------------- 移动端
@@ -155,9 +155,11 @@ package_artifacts() {
     say "打包与校验和"
     ditto -c -k --sequesterRsrc --keepParent dist/Leapin.app "dist/Leapin-${VERSION}-macOS.zip"
     tar -czf "dist/leapin-${VERSION}-macOS-cli.tar.gz" -C dist/Leapin.app/Contents/MacOS leapin
-    (cd dist && shasum -a 256 ./*.zip ./*.tar.gz ./*.ipa ./*.apk > SHA256SUMS.txt)
+    (cd dist && shasum -a 256 ./*.zip ./*.exe ./*.tar.gz ./*.ipa ./*.apk > SHA256SUMS.txt)
     ok "dist/Leapin-${VERSION}-macOS.zip"
     ok "dist/leapin-${VERSION}-macOS-cli.tar.gz"
+    ok "dist/Leapin-${VERSION}-Windows-x64-Setup.exe"
+    ok "dist/Leapin-${VERSION}-Windows-arm64-Setup.exe"
     ok "$(ls dist/*.ipa dist/*.apk | tr '\n' ' ')"
 }
 
@@ -194,15 +196,15 @@ handover() {
         echo "  （未发版，以下为本地产物）"
     fi
     echo "  macOS   : ${ROOT}/dist/Leapin-${VERSION}-macOS.zip"
-    echo "  Windows : ${ROOT}/dist/Leapin-${VERSION}-Windows-x64.zip"
-    echo "  Win ARM : ${ROOT}/dist/Leapin-${VERSION}-Windows-arm64.zip"
+    echo "  Win x64 : ${ROOT}/dist/Leapin-${VERSION}-Windows-x64-Setup.exe（便携版：Leapin-${VERSION}-Windows-x64.zip）"
+    echo "  Win ARM : ${ROOT}/dist/Leapin-${VERSION}-Windows-arm64-Setup.exe（便携版：Leapin-${VERSION}-Windows-arm64.zip）"
     echo "  iOS     : $(ls "${ROOT}"/dist/*.ipa | tail -1)"
     echo "  Android : $(ls "${ROOT}"/dist/*.apk | tail -1)"
     cat <<'TXT'
 
   安装方式：
     macOS  —— 解压后把 Leapin.app 拖进「应用程序」；首次打开被拦截时右键 → 打开
-    Windows—— 解压后直接双击 Leapin.exe（首次如遇 SmartScreen 点「更多信息 → 仍要运行」）
+    Windows—— 双击 Leapin-<版本>-Windows-x64-Setup.exe 按向导安装（自动创建桌面/开始菜单快捷方式、注册卸载项并支持覆盖升级；如遇 SmartScreen 点「更多信息 → 仍要运行」）；也提供绿色便携 zip
     iOS    —— AltStore / Sideloadly，用你自己的 Apple ID 签名后安装
     Android—— 允许「安装未知来源应用」后直接安装（可直接覆盖升级）
 TXT

@@ -62,7 +62,24 @@ TXT
     else
         python3 -c "import shutil; shutil.make_archive('${out_zip%.zip}', 'zip', '${ROOT}/dist', 'Leapin-Windows-${label}')"
     fi
-    ls -lh "${out_zip}"
+
+    # Build standalone Windows Setup.exe installer embedding Leapin.exe + leapin-cli.exe
+    local payload_zip="${ROOT}/Windows/cmd/leapin-setup/payload.zip"
+    local out_setup="${ROOT}/dist/Leapin-${VERSION}-Windows-${label}-Setup.exe"
+    rm -f "${payload_zip}" "${out_setup}"
+    if command -v zip >/dev/null 2>&1; then
+        (cd "${ROOT}/${stage}" && zip -q "${payload_zip}" Leapin.exe leapin-cli.exe README-Windows.txt)
+    else
+        python3 -c "import zipfile, os; z=zipfile.ZipFile('${payload_zip}','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join('${ROOT}/${stage}',f),f) for f in ('Leapin.exe','leapin-cli.exe','README-Windows.txt')]; z.close()"
+    fi
+    (
+        cd "${ROOT}/Windows"
+        CGO_ENABLED=0 GOOS=windows GOARCH="${goarch}" \
+            go build -tags embed_payload -trimpath -ldflags "${ldflags_gui}" -o "${out_setup}" ./cmd/leapin-setup
+    )
+    rm -f "${payload_zip}"
+
+    ls -lh "${out_setup}" "${out_zip}"
 }
 
 case "${ARCH_ARG}" in
